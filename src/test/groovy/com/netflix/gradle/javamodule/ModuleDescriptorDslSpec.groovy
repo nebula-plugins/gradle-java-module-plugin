@@ -27,8 +27,11 @@ class ModuleDescriptorDslSpec extends PluginFixture {
                     descriptor {
                         requires('java.sql')
                         requires('java.logging') { transitive = true; staticPhase = true }
-                        exports('sample.api') { targets.add('java.logging') }
-                        opens('sample.internal') { targets.add('java.base') }
+                        exports('sample.api') {
+                            to('java.logging', 'java.base')
+                            to('java.logging')
+                        }
+                        opens('sample.internal') { to('java.base') }
                         uses('sample.api.Service')
                         provides('sample.api.Service') { providers.add('sample.internal.Implementation') }
                     }
@@ -48,7 +51,7 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         descriptor.requires().find { it.name() == 'java.sql' }.modifiers().empty
         descriptor.requires().find { it.name() == 'java.logging' }.modifiers()*.name().toSet() == ['STATIC', 'TRANSITIVE'].toSet()
         descriptor.exports().size() == 1
-        descriptor.exports().first().targets() == ['java.logging'].toSet()
+        descriptor.exports().first().targets() == ['java.logging', 'java.base'].toSet()
         descriptor.opens().first().targets() == ['java.base'].toSet()
         descriptor.uses() == ['sample.api.Service'].toSet()
         descriptor.provides().first().providers() == ['sample.internal.Implementation']
@@ -82,8 +85,11 @@ class ModuleDescriptorDslSpec extends PluginFixture {
                 modularity {
                     descriptor {
                         requires("java.logging") { transitive = true; staticPhase = true }
-                        exports("sample.api")
-                        opens("sample.internal") { targets.add("java.base") }
+                        exports("sample.api") {
+                            to("java.logging", "java.base")
+                            to("java.logging")
+                        }
+                        opens("sample.internal") { to("java.base") }
                         uses("sample.api.Service")
                         provides("sample.api.Service") {
                             providers.add("sample.internal.Implementation")
@@ -98,6 +104,8 @@ class ModuleDescriptorDslSpec extends PluginFixture {
 
         then:
         compiledDescriptor().requires().find { it.name() == 'java.logging' }.modifiers()*.name().toSet() == ['STATIC', 'TRANSITIVE'].toSet()
+        compiledDescriptor().exports().find { it.source() == 'sample.api' }.targets() == ['java.logging', 'java.base'].toSet()
+        compiledDescriptor().opens().first().targets() == ['java.base'].toSet()
         compiledDescriptor().provides().size() == 1
         run('jar').output.contains('Configuration cache entry reused')
     }

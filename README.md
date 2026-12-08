@@ -100,7 +100,7 @@ java {
         descriptor {
             exports('com.example.api')
             exports('com.example.spi') {
-                targets.add('com.example.framework')
+                to('com.example.framework')
             }
         }
     }
@@ -120,7 +120,7 @@ java {
         descriptor {
             exports("com.example.api")
             exports("com.example.spi") {
-                targets.add("com.example.framework")
+                to("com.example.framework")
             }
         }
     }
@@ -138,7 +138,7 @@ java {
     modularity {
         descriptor {
             opens('com.example.internal') {
-                targets.add('com.example.framework')
+                to('com.example.framework')
             }
         }
     }
@@ -153,7 +153,7 @@ java {
     modularity {
         descriptor {
             opens("com.example.internal") {
-                targets.add("com.example.framework")
+                to("com.example.framework")
             }
         }
     }
@@ -162,7 +162,7 @@ java {
 
 </details>
 
-Omit `targets` to open the package to all modules, or set `open = true` in the descriptor block to open every package.
+Omit `to(...)` to open the package to all modules, or set `open = true` in the descriptor block to open every package.
 
 ### Services
 

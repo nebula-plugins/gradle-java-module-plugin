@@ -130,6 +130,10 @@ public abstract class ModuleDescriptorSpec {
         }
 
         public abstract SetProperty<String> getTargets();
+
+        public void to(String... moduleNames) {
+            getTargets().addAll(moduleNames);
+        }
     }
 
     public abstract static class Provides implements Named {
