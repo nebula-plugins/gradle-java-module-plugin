@@ -13,17 +13,12 @@ This plugin is under development and has not been released.
 
 ## Applying the Plugin
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 plugins {
     id 'java-library'
     id 'com.netflix.nebula.java-module' version '<version>'
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -58,9 +53,6 @@ Direct Gradle dependencies become module requirements:
 
 Declare JDK module dependencies with `requires`:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 java {
     modularity {
@@ -74,8 +66,6 @@ java {
     }
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -100,9 +90,6 @@ java {
 
 All source packages are exported by default. To export only specific packages, disable automatic exports and declare the packages to export:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 tasks.withType(com.netflix.gradle.javamodule.GenerateModuleInfo).configureEach {
     inferExports = false
@@ -119,8 +106,6 @@ java {
     }
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -148,9 +133,6 @@ java {
 
 Open packages for reflection with `opens`:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 java {
     modularity {
@@ -162,8 +144,6 @@ java {
     }
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -188,9 +168,6 @@ Omit `targets` to open the package to all modules, or set `open = true` in the d
 
 Service providers are included automatically from `META-INF/services`. Declare service uses and additional providers in the descriptor:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 java {
     modularity {
@@ -203,8 +180,6 @@ java {
     }
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -226,16 +201,11 @@ java {
 
 An explicit provider declaration replaces the service's inferred providers. To use only explicit provider declarations:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 tasks.withType(com.netflix.gradle.javamodule.GenerateModuleInfo).configureEach {
     inferProvides = false
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -266,16 +236,11 @@ Java 8 projects use automatic module names and continue compiling for Java 8.
 
 To keep a project on the classpath:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 java {
     modularity.inferModulePath = false
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -304,9 +269,6 @@ When publishing a module with `maven-publish`, the plugin records its name in th
 
 Configure access for a source set with `javaAccess`:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 sourceSets {
     main {
@@ -319,8 +281,6 @@ sourceSets {
     }
 }
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
@@ -350,9 +310,6 @@ Libraries include their access requirements when published. Applications must gr
 
 Apply a source set's access configuration to additional tasks with `applyTo`:
 
-<details>
-<summary>Groovy DSL</summary>
-
 ```groovy
 def access = sourceSets.main.javaAccess
 
@@ -360,8 +317,6 @@ access.applyTo(tasks.withType(JavaExec))
 access.applyTo(tasks.withType(Test))
 access.applyTo(tasks.withType(JavaCompile))
 ```
-
-</details>
 
 <details>
 <summary>Kotlin DSL</summary>
