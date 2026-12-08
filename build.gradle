@@ -1,0 +1,96 @@
+plugins {
+    id 'com.netflix.nebula.plugin-plugin'
+}
+
+description = 'Organic adoption of Java modules from existing Gradle builds'
+
+contacts {
+    addPerson('nebula-plugins-oss@netflix.com') {
+        moniker 'Nebula Plugins Maintainers'
+        github 'nebula-plugins'
+    }
+}
+
+sourceSets {
+    moduleMetadata
+}
+
+dependencies {
+    moduleMetadataCompileOnly gradleApi()
+    moduleMetadataCompileOnly 'org.jspecify:jspecify:1.0.0'
+    implementation sourceSets.moduleMetadata.output
+    implementation 'org.apache.commons:commons-compress:1.28.0'
+    implementation 'org.ow2.asm:asm:9.9'
+    compileOnly 'org.jspecify:jspecify:1.0.0'
+    testCompileOnly 'org.jspecify:jspecify:1.0.0'
+    testImplementation platform('org.junit:junit-bom:5.14.3')
+    testImplementation 'org.spockframework:spock-core:2.4-groovy-4.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+gradlePlugin {
+    plugins {
+        javaAccess {
+            id = 'com.netflix.nebula.java-access'
+            implementationClass = 'com.netflix.gradle.javaaccess.JavaAccessPlugin'
+            displayName = 'Gradle Java Access Plugin'
+            description = 'Source-set access grants propagated to compilation and execution'
+            tags.set(['nebula', 'java'])
+            compatibility {
+                features {
+                    configurationCache = true
+                }
+            }
+        }
+        javaModule {
+            id = 'com.netflix.nebula.java-module'
+            implementationClass = 'com.netflix.gradle.javamodule.JavaModulePlugin'
+            displayName = 'Gradle Java Module Plugin'
+            description = project.description
+            tags.set(['nebula', 'java', 'modules'])
+            compatibility {
+                features {
+                    configurationCache = true
+                }
+            }
+        }
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+}
+
+tasks.named('compileModuleMetadataJava', JavaCompile) {
+    options.release = 9
+}
+
+tasks.named('jar', Jar) {
+    from(sourceSets.moduleMetadata.output)
+}
+
+tasks.named('sourcesJar', Jar) {
+    from(sourceSets.moduleMetadata.allSource)
+}
+
+tasks.named('javadoc', Javadoc) {
+    source(sourceSets.moduleMetadata.allJava)
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+tasks.wrapper {
+    distributionType = Wrapper.DistributionType.BIN
+    gradleVersion = '9.6.1'
+    distributionSha256Sum = '9c0f7faeeb306cb14e4279a3e084ca6b596894089a0638e68a07c945a32c9e14'
+}
