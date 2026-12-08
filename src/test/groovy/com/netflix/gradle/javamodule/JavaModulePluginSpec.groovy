@@ -13,6 +13,54 @@ import java.util.jar.JarFile
 
 @NullMarked
 class JavaModulePluginSpec extends PluginFixture {
+    def 'java-module is the only published plugin'() {
+        expect:
+        getClass().classLoader.getResource('META-INF/gradle-plugins/com.netflix.nebula.java-module.properties') != null
+        getClass().classLoader.getResource('META-INF/gradle-plugins/com.netflix.nebula.java-access.properties') == null
+    }
+
+    def 'access configuration works with generation disabled [java first: #javaFirst]'() {
+        given:
+        write('settings.gradle', "rootProject.name = 'library'")
+        def plugins = javaFirst
+                ? "id 'java-library'; id 'com.netflix.nebula.java-module'"
+                : "id 'com.netflix.nebula.java-module'; id 'java-library'"
+        write('build.gradle', "plugins { ${plugins} }" + '''
+            java.modularity.inferModulePath = false
+            sourceSets.main.javaAccess.exports('java.base', 'jdk.internal.misc', 'ALL-UNNAMED')
+        ''')
+        write('src/main/java/sample/Library.java', '''
+            package sample;
+            public class Library {
+                public static Object unsafe() { return jdk.internal.misc.Unsafe.getUnsafe(); }
+            }
+        ''')
+
+        when:
+        def result = run('jar')
+
+        then:
+        result.task(':compileJava').outcome == TaskOutcome.SUCCESS
+        !file('build/classes/java/main/module-info.class').exists()
+        new JarFile(file('build/libs/library.jar')).withCloseable { jar ->
+            def metadata = jar.getEntry('META-INF/com.netflix.module.ModuleRuntimeAccess.properties')
+            assert metadata != null
+            def properties = new Properties()
+            jar.getInputStream(metadata).withCloseable { properties.load(it) }
+            properties.getProperty('add-exports') == 'java.base/jdk.internal.misc=ALL-UNNAMED'
+        }
+
+        when:
+        def replay = run('jar')
+
+        then:
+        replay.output.contains('Configuration cache entry reused')
+        replay.task(':jar').outcome == TaskOutcome.UP_TO_DATE
+
+        where:
+        javaFirst << [false, true]
+    }
+
     def 'plugin is inert without the Java plugin'() {
         given:
         write('settings.gradle', "rootProject.name = 'library'")

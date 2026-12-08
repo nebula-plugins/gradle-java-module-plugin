@@ -30,18 +30,6 @@ dependencies {
 
 gradlePlugin {
     plugins {
-        javaAccess {
-            id = 'com.netflix.nebula.java-access'
-            implementationClass = 'com.netflix.gradle.javaaccess.JavaAccessPlugin'
-            displayName = 'Gradle Java Access Plugin'
-            description = 'Source-set access grants propagated to compilation and execution'
-            tags.set(['nebula', 'java'])
-            compatibility {
-                features {
-                    configurationCache = true
-                }
-            }
-        }
         javaModule {
             id = 'com.netflix.nebula.java-module'
             implementationClass = 'com.netflix.gradle.javamodule.JavaModulePlugin'

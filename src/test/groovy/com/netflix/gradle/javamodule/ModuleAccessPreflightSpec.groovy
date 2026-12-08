@@ -78,7 +78,6 @@ class ModuleAccessPreflightSpec extends PluginFixture {
         given:
         library()
         append('build.gradle', """
-            apply plugin: 'com.netflix.nebula.java-access'
             sourceSets.main.javaAccess { ${declaration} }
             tasks.named('generateModuleInfo') { inferProvides = false }
         """)
@@ -161,7 +160,6 @@ class ModuleAccessPreflightSpec extends PluginFixture {
         given:
         library()
         append('build.gradle', '''
-            apply plugin: 'com.netflix.nebula.java-access'
             sourceSets.create('helper')
             sourceSets.helper.javaAccess.exports('java.base', 'jdk.internal.misc', 'ALL-UNNAMED')
             def helperJar = tasks.register('helperJar', Jar) {
@@ -221,7 +219,6 @@ class ModuleAccessPreflightSpec extends PluginFixture {
         given:
         library()
         append('build.gradle', '''
-            apply plugin: 'com.netflix.nebula.java-access'
             sourceSets.test.javaAccess.opens('java.base', 'java.lang', 'ALL-UNNAMED')
             tasks.named('generateModuleInfo') { inferProvides = false }
             sourceSets.create('unrelated')

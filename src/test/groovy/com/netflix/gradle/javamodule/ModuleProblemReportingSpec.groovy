@@ -310,7 +310,7 @@ class ModuleProblemReportingSpec extends PluginFixture {
         write('build.gradle', '''
             plugins {
                 id 'application'
-                id 'com.netflix.nebula.java-access'
+                id 'com.netflix.nebula.java-module'
             }
             application {
                 mainModule = 'example.application'
@@ -328,7 +328,7 @@ class ModuleProblemReportingSpec extends PluginFixture {
         write('producer/build.gradle', '''
             plugins {
                 id 'java-library'
-                id 'com.netflix.nebula.java-access'
+                id 'com.netflix.nebula.java-module'
             }
             sourceSets.main.javaAccess.opens('java.base', 'java.lang', 'example.library')
         ''')
@@ -343,7 +343,7 @@ class ModuleProblemReportingSpec extends PluginFixture {
         !failure.buildResult.output.contains('APPLICATION STARTED')
         def problems = moduleProblems()
         problems.size() == 1
-        problems[0].problemId*.name == ['com.netflix.nebula.java-access', 'missing-runtime-access']
+        problems[0].problemId*.name == ['com.netflix.nebula.java-module', 'missing-runtime-access']
         problems[0].severity == 'ERROR'
         problems[0].contextualLabel.contains(':' + task)
         problems[0].locations.any { it.taskPath == ':' + task }
@@ -372,7 +372,7 @@ class ModuleProblemReportingSpec extends PluginFixture {
 
     private List<Map> moduleProblems() {
         allProblems().findAll { problem ->
-            problem.problemId.first().name in ['com.netflix.nebula.java-module', 'com.netflix.nebula.java-access']
+            problem.problemId.first().name == 'com.netflix.nebula.java-module'
         }
     }
 
@@ -388,7 +388,6 @@ class ModuleProblemReportingSpec extends PluginFixture {
 
     private void library() {
         javaProject()
-        append('build.gradle', "apply plugin: 'com.netflix.nebula.java-access'\n")
         write('src/main/java/sample/Library.java', 'package sample; public class Library {}')
     }
 }

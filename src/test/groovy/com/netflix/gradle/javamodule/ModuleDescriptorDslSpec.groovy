@@ -137,7 +137,6 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         library()
         write('service-input/META-INF/services/sample.api.Service', 'sample.internal.Implementation')
         append('build.gradle', '''
-            apply plugin: 'com.netflix.nebula.java-access'
             def services = tasks.register('generateServices', Copy) {
                 from('service-input')
                 into(layout.buildDirectory.dir('service-resources'))

@@ -21,7 +21,7 @@ class JavaAccessApplyToSpec extends PluginFixture {
                 import com.netflix.gradle.javaaccess.JavaAccessSpec
                 plugins {
                     `java-library`
-                    id("com.netflix.nebula.java-access")
+                    id("com.netflix.nebula.java-module")
                 }
                 val first = objects.newInstance<JavaAccessSpec>()
                 val second = sourceSets.create("permissions").javaAccess
@@ -48,7 +48,7 @@ class JavaAccessApplyToSpec extends PluginFixture {
                 import com.netflix.gradle.javaaccess.JavaAccessSpec
                 plugins {
                     id 'java-library'
-                    id 'com.netflix.nebula.java-access'
+                    id 'com.netflix.nebula.java-module'
                 }
                 def first = objects.newInstance(JavaAccessSpec)
                 def second = sourceSets.create('permissions').javaAccess
@@ -291,7 +291,7 @@ class JavaAccessApplyToSpec extends PluginFixture {
         write('build.gradle', '''
             plugins {
                 id 'java-library'
-                id 'com.netflix.nebula.java-access'
+                id 'com.netflix.nebula.java-module'
             }
         ''')
     }

@@ -27,7 +27,7 @@ import org.gradle.process.CommandLineArgumentProvider;
 
 public abstract class JavaAccessArguments implements CommandLineArgumentProvider {
     private static final ProblemId MISSING_ACCESS = ProblemId.create("missing-runtime-access", "Missing module runtime access",
-            ProblemGroup.create("com.netflix.nebula.java-access", "Java access"));
+            ProblemGroup.create("com.netflix.nebula.java-module", "Java modules"));
 
     public JavaAccessArguments() {
         getDeclaredArguments().convention(List.of());

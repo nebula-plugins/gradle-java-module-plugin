@@ -7,6 +7,7 @@
  */
 package com.netflix.gradle.javamodule;
 
+import com.netflix.gradle.javaaccess.JavaAccessConvention;
 import com.netflix.gradle.javaaccess.JavaAccessSpec;
 import java.io.File;
 import java.util.ArrayList;
@@ -53,6 +54,7 @@ public class JavaModulePlugin implements Plugin<Project> {
         project.getPlugins().withId("application", ignored -> project.getExtensions().getByType(JavaApplication.class)
                 .getMainModule().convention(moduleName));
         project.getPlugins().withId("java", ignored -> {
+            JavaAccessConvention.configure(project);
             var dependencies = project.getDependencies();
             dependencies.getArtifactTypes().maybeCreate(ArtifactTypeDefinition.JAR_TYPE)
                     .getAttributes().attribute(NAMED_MODULE, false);
@@ -231,10 +233,8 @@ public class JavaModulePlugin implements Plugin<Project> {
 
     private static Map<String, List<String>> accessArguments(Project project, SourceSet main, String moduleName) {
         var arguments = new TreeMap<String, List<String>>();
-        var access = ((ExtensionAware) main).getExtensions().findByType(JavaAccessSpec.class);
-        if (access != null) {
-            arguments.put("sourceSets.main.javaAccess", access.getRuntimeArguments().get());
-        }
+        var access = ((ExtensionAware) main).getExtensions().getByType(JavaAccessSpec.class);
+        arguments.put("sourceSets.main.javaAccess", access.getRuntimeArguments().get());
 
         var application = project.getExtensions().findByType(JavaApplication.class);
         if (application != null && moduleName.equals(application.getMainModule().getOrNull())) {

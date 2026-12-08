@@ -30,7 +30,7 @@ class ModulePreflightSpec extends PluginFixture {
         def generated = run(':generateModuleInfo')
 
         then:
-        generated.tasks*.path == [':generateModuleInfo']
+        generated.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         report().startsWith('ready\n')
         file('build/generated/sources/module-info/main/module-info.java').isFile()
         file('build/module-info/main/module-info.java').isFile()

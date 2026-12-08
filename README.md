@@ -1,32 +1,36 @@
 # Gradle Java Module Plugin
 
-Adopt Java modules using the existing Gradle project model, without maintaining `module-info.java` by hand. Descriptors participate in normal compilation and packaging. Projects that are not ready continue using the classpath with a stable automatic module name.
+Generates `module-info.java` from Gradle dependencies, packages and service providers to ease migration from the classpath to Java modules.
 
-The companion Java access plugin propagates access declarations to compilation, tests and applications.
+This plugin is under development and has not been released.
 
-This project is under development and has not been released.
+## Features
+
+- Module descriptors generated from existing Gradle dependency declarations and compiled with project sources
+- Automatic module names for projects and dependencies that do not have a descriptor
+- Module access configured once for compilation, tests and applications
+- Maven publication checks to prevent a released module from losing its descriptor
 
 ## Applying the Plugin
-
-Apply the plugin alongside a Java plugin:
 
 ```kotlin
 plugins {
     `java-library`
     id("com.netflix.nebula.java-module") version "<version>"
 }
-
-group = "com.example"
 ```
 
-## Module Descriptors
+## Configuring the Plugin
 
-The main source set receives a descriptor based on these conventions:
+### Module Names
 
-- Module names come from project coordinates: `com.example:library` becomes `com.example.library`, and `com.netflix.spectator:spectator-ext-jvm` becomes `com.netflix.spectator.ext.jvm`. With an empty group, the project name alone is used: `demo-app` becomes `demo.app`.
-- Direct dependencies become module requirements according to their Gradle declaration.
-- All source packages are exported.
-- `META-INF/services` entries become service-provider declarations.
+Module names combine the project group and name. For example, `com.example:library` becomes `com.example.library`, and `com.netflix.spectator:spectator-ext-jvm` becomes `com.netflix.spectator.ext.jvm`.
+
+With an empty group, the project name is used: `demo-app` becomes `demo.app`.
+
+### Module Dependencies
+
+Direct Gradle dependencies become module requirements:
 
 | Dependency declaration | Generated requirement |
 | --- | --- |
@@ -35,7 +39,7 @@ The main source set receives a descriptor based on these conventions:
 | `compileOnly` | `requires static` |
 | `compileOnlyApi` | `requires static transitive` |
 
-Use `java.modularity.descriptor` to declare system-module requirements, service uses, exports, opens and providers:
+Declare JDK module dependencies with `requires`:
 
 ```kotlin
 java {
@@ -46,10 +50,58 @@ java {
                 staticPhase = true
                 transitive = true
             }
+        }
+    }
+}
+```
+
+### Exported Packages
+
+All source packages are exported by default. To export only specific packages, disable automatic exports and declare the packages to export:
+
+```kotlin
+tasks.withType<com.netflix.gradle.javamodule.GenerateModuleInfo>().configureEach {
+    inferExports = false
+}
+
+java {
+    modularity {
+        descriptor {
             exports("com.example.api")
+            exports("com.example.spi") {
+                targets.add("com.example.framework")
+            }
+        }
+    }
+}
+```
+
+### Reflection
+
+Open packages for reflection with `opens`:
+
+```kotlin
+java {
+    modularity {
+        descriptor {
             opens("com.example.internal") {
                 targets.add("com.example.framework")
             }
+        }
+    }
+}
+```
+
+Omit `targets` to open the package to all modules, or set `open = true` in the descriptor block to open every package.
+
+### Services
+
+Service providers are included automatically from `META-INF/services`. Declare service uses and additional providers in the descriptor:
+
+```kotlin
+java {
+    modularity {
+        descriptor {
             uses("com.example.spi.Transport")
             provides("com.example.spi.Transport") {
                 providers.add("com.example.internal.DefaultTransport")
@@ -59,58 +111,55 @@ java {
 }
 ```
 
-External requirements come from Gradle dependencies. Exports and opens without targets are unqualified; `open = true` opens the whole module.
-
-Explicit exports customize the named package without changing other exports. To export only the packages you declare:
+An explicit provider declaration replaces the service's inferred providers. To use only explicit provider declarations:
 
 ```kotlin
 tasks.withType<com.netflix.gradle.javamodule.GenerateModuleInfo>().configureEach {
-    inferExports = false
+    inferProvides = false
 }
 ```
 
-Similarly, `inferProvides = false` disables service-provider inference. Explicit provider declarations replace inferred providers for the matching service.
-
-### Readiness
-
-Descriptor generation runs automatically as part of compilation, using the compilation toolchain and options. If dependency conflicts, split packages or other module-path problems prevent adoption, the project stays on the classpath. See `build/reports/java-module/main.txt` for the reason. Access grants targeting `ALL-UNNAMED` must also be replaced with named recipients before adoption.
-
-Java 8 projects receive an automatic module name without changing their compilation target. Set `java.modularity.inferModulePath = false` to disable automatic descriptor generation.
-
-With the application plugin, `mainModule` defaults to the conventional module name. Applications use classpath execution until a compiled descriptor is available.
-
 ### Checked-in Descriptors
 
-An existing `module-info.java` is compiled as supplied, without automatic generation. To create or refresh a checked-in descriptor from the Gradle model, run:
+Projects with an existing `module-info.java` compile it as supplied. To create or update a checked-in descriptor from the Gradle configuration:
 
 ```sh
 ./gradlew updateModuleInfo
 ```
 
-The task leaves the source unchanged if the project is not ready for a descriptor.
+If dependencies prevent module generation, the task fails and leaves the file unchanged.
+
+## Migrating to Modules
+
+The plugin generates a descriptor when the project's dependencies can be used together on the module path. Split packages, conflicting module names and access options targeting `ALL-UNNAMED` keep the project on the classpath. See `build/reports/java-module/main.txt` for details.
+
+Java 8 projects use automatic module names and continue compiling for Java 8.
+
+To keep a project on the classpath:
+
+```kotlin
+java {
+    modularity.inferModulePath = false
+}
+```
+
+With the application plugin, `mainModule` defaults to the generated module name. `run` and generated start scripts use the classpath until a compiled descriptor is available.
 
 ## Automatic Module Names
 
-Project JARs and dependencies without descriptors receive `Automatic-Module-Name` using the coordinate convention above. Existing names are preserved.
+The plugin adds `Automatic-Module-Name` to project JARs and dependencies using the group and name convention above. Existing module names are preserved.
 
-Dependency changes affect only local transformed copies, never repository artifacts. Signed dependencies that need a name become unsigned copies.
+Dependency transforms update local copies, leaving repository artifacts unchanged. Signatures are removed from signed JARs when adding a module name.
 
-## Publication Continuity
+## Maven Publishing
 
-With `maven-publish`, publishing a descriptor records its name in the POM's `module.name` property. If the previous release has this marker, subsequent builds must remain module-ready rather than silently reverting to an automatic module.
+When publishing a module with `maven-publish`, the plugin records its name in the POM's `module.name` property. Later builds check the previous release using the project's dependency-resolution repositories. Once a release includes a descriptor, later builds fail if one can no longer be generated.
 
-Previous releases are resolved through the project's dependency-resolution repositories. Projects without Maven publishing do not check publication history.
+## Module Access
 
-## Java Access Conventions
-
-The independent `com.netflix.nebula.java-access` plugin adds `javaAccess` to each Java source set. It does not require the module plugin.
+Configure access for a source set with `javaAccess`:
 
 ```kotlin
-plugins {
-    java
-    id("com.netflix.nebula.java-access") version "<version>"
-}
-
 sourceSets {
     main {
         javaAccess {
@@ -123,19 +172,15 @@ sourceSets {
 }
 ```
 
-`exports` and `opens` name the source module, package and recipient module. Native access and final-field mutation name the recipient. These supply `--add-exports`, `--add-opens`, `--enable-native-access` and `--enable-final-field-mutation`; the selected JDK must support the requested options.
+`exports` and `opens` name the source module, package and recipient module. Native access and final-field mutation name the recipient.
 
-Compilation receives export grants. Tests and Java execution also receive runtime grants. Application defaults carry main-source-set grants into `run` and generated start scripts.
+The plugin adds the appropriate compiler and JVM arguments to compilation, tests and Java execution. The application plugin also includes the main source set's options in generated start scripts. Use a JDK that supports the requested options.
 
-### Dependency Requirements
+Libraries include their access requirements when published. Applications must grant the access required by their dependencies through `javaAccess` or equivalent JVM arguments. Missing access fails modular tests, Java execution or start-script generation, with an error identifying the dependency and required options.
 
-Access declarations travel with libraries as requirements, not permission for consumers to grant access automatically. A consuming application must authorize the required access through its own `javaAccess` configuration or equivalent JVM arguments.
+### Additional Tasks
 
-Missing authorization fails modular tests, Java execution or start-script generation, identifying the dependency and required options. Library compilation and publication do not require runtime authorization.
-
-### Custom Tasks
-
-Apply a source set's access declarations to additional tasks with `applyTo`:
+Apply a source set's access configuration to additional tasks with `applyTo`:
 
 ```kotlin
 val access = sourceSets.main.get().javaAccess
@@ -145,4 +190,4 @@ access.applyTo(tasks.withType<Test>())
 access.applyTo(tasks.withType<JavaCompile>())
 ```
 
-`applyTo` also accepts individual tasks, including `CreateStartScripts`, compiler options and the application extension. Declarations compose with existing arguments. When using application or start-script defaults, assign custom defaults before calling `applyTo`.
+`applyTo` also accepts individual tasks, including `CreateStartScripts`, compiler options and the application extension. Existing arguments are retained. For application or start-script defaults, assign custom defaults before calling `applyTo`.

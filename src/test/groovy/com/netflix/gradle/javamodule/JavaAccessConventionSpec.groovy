@@ -13,7 +13,7 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.jspecify.annotations.NullMarked
 
 @NullMarked
-class JavaAccessPluginSpec extends PluginFixture {
+class JavaAccessConventionSpec extends PluginFixture {
     def 'compilation follows source set ownership and consumed outputs'() {
         given:
         application()
@@ -194,7 +194,6 @@ class JavaAccessPluginSpec extends PluginFixture {
         if (generated) {
             write('settings.gradle', "rootProject.name = 'application'")
             append('build.gradle', '''
-                apply plugin: 'com.netflix.nebula.java-module'
                 group = 'example'
             ''')
         } else {
@@ -268,7 +267,7 @@ class JavaAccessPluginSpec extends PluginFixture {
         write('settings.gradle.kts', 'rootProject.name = "library"')
         write('build.gradle.kts', '''
             plugins {
-                id("com.netflix.nebula.java-access")
+                id("com.netflix.nebula.java-module")
                 application
             }
             application { mainClass.set("sample.Main") }
@@ -450,6 +449,12 @@ class JavaAccessPluginSpec extends PluginFixture {
         given:
         modularDependency()
         assert file('producer/src/main/java/module-info.java').delete()
+        append('producer/build.gradle', '''
+            java.modularity.inferModulePath = false
+            tasks.named('jar', Jar) {
+                manifest.attributes.remove('Automatic-Module-Name')
+            }
+        ''')
         write('src/main/java/module-info.java', 'module example.application {}')
         write('src/main/java/sample/Main.java', '''
             package sample;
@@ -641,7 +646,7 @@ class JavaAccessPluginSpec extends PluginFixture {
         write('producer/build.gradle', '''
             plugins {
                 id 'java-library'
-                id 'com.netflix.nebula.java-access'
+                id 'com.netflix.nebula.java-module'
             }
             sourceSets.main.javaAccess.opens('java.base', 'java.lang', 'example.library')
         ''')
@@ -678,7 +683,7 @@ class JavaAccessPluginSpec extends PluginFixture {
         write('build.gradle', '''
             plugins {
                 id 'application'
-                id 'com.netflix.nebula.java-access'
+                id 'com.netflix.nebula.java-module'
             }
             application { mainClass = 'sample.Main' }
         ''')

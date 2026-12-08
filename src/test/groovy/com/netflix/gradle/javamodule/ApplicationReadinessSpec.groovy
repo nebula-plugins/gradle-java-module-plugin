@@ -104,7 +104,6 @@ class ApplicationReadinessSpec extends PluginFixture {
             }
         """
         'source-set grants'     | """
-            apply plugin: 'com.netflix.nebula.java-access'
             if (providers.gradleProperty('unready').isPresent()) {
                 sourceSets.main.javaAccess.opens('java.base', 'java.lang', 'ALL-UNNAMED')
             }

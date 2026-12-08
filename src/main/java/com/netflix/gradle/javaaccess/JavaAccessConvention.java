@@ -10,11 +10,8 @@ package com.netflix.gradle.javaaccess;
 import java.io.File;
 import java.util.Collection;
 import java.util.List;
-import javax.inject.Inject;
-import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.file.ConfigurableFileCollection;
-import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.plugins.ExtensionAware;
 import org.gradle.api.plugins.JavaApplication;
 import org.gradle.api.plugins.JavaPluginExtension;
@@ -28,20 +25,12 @@ import org.gradle.api.tasks.testing.Test;
 import org.gradle.jvm.application.tasks.CreateStartScripts;
 import org.gradle.language.jvm.tasks.ProcessResources;
 
-public class JavaAccessPlugin implements Plugin<Project> {
-    private final ObjectFactory objects;
-
-    @Inject
-    public JavaAccessPlugin(ObjectFactory objects) {
-        this.objects = objects;
+public final class JavaAccessConvention {
+    private JavaAccessConvention() {
     }
 
-    @Override
-    public void apply(Project project) {
-        project.getPlugins().withId("java", ignored -> configure(project));
-    }
-
-    private void configure(Project project) {
+    public static void configure(Project project) {
+        var objects = project.getObjects();
         ConfigurableFileCollection projectOutputs = objects.fileCollection();
         project.getTasks().withType(JavaCompile.class).configureEach(task -> {
             projectOutputs.from(task.getDestinationDirectory());
@@ -102,7 +91,8 @@ public class JavaAccessPlugin implements Plugin<Project> {
         });
         var languageVersion = project.getExtensions().getByType(JavaPluginExtension.class).getToolchain().getLanguageVersion();
         project.getTasks().withType(CreateStartScripts.class).configureEach(task -> {
-            var arguments = newArguments(projectOutputs);
+            var arguments = objects.newInstance(JavaAccessArguments.class);
+            arguments.getProjectOutputs().from(projectOutputs);
             arguments.getJavaVersion().set(languageVersion.map(version -> version.asInt()).orElse(Runtime.version().feature()));
             arguments.getClasspath().from(project.provider(task::getClasspath));
             task.doFirst(executing -> {
@@ -120,12 +110,6 @@ public class JavaAccessPlugin implements Plugin<Project> {
             // The legacy application defaults are a replaceable Iterable, not a collection property.
             project.afterEvaluate(evaluated -> access.applyTo(application));
         });
-    }
-
-    private JavaAccessArguments newArguments(ConfigurableFileCollection projectOutputs) {
-        var arguments = objects.newInstance(JavaAccessArguments.class);
-        arguments.getProjectOutputs().from(projectOutputs);
-        return arguments;
     }
 
     private static String operands(Collection<JavaAccessSpec.PackageAccess> values) {
