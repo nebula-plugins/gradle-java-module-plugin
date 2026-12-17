@@ -1,0 +1,49 @@
+name: Refresh Dependency Locks
+permissions:
+  contents: write
+  pull-requests: write
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 * * 1'
+
+jobs:
+  refresh-locks:
+    runs-on: ubuntu-latest
+    name: Refresh Dependency Locks
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup git user
+        run: |
+          git config --global user.name "Nebula Plugin Maintainers"
+          git config --global user.email "nebula-plugins-oss@netflix.com"
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 21
+          java-package: jdk
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-overwrite-existing: true
+          build-scan-publish: true
+          build-scan-terms-of-use-url: 'https://gradle.com/terms-of-service'
+          build-scan-terms-of-use-agree: 'yes'
+      - name: Refresh locks
+        run: ./gradlew resolve --write-locks --refresh-dependencies --stacktrace
+      - name: Commit
+        id: commit
+        run: |
+          if git diff --quiet; then
+            exit 0
+          fi
+          git checkout -b dependency-update
+          git commit -a -m "Update dependencies"
+          git push -u origin dependency-update
+          echo 'changed=true' >> "$GITHUB_OUTPUT"
+      - name: Open PR
+        if: steps.commit.outputs.changed == 'true'
+        run: gh pr create --base main --head dependency-update --title 'Update dependencies' --body 'Created by GitHub Actions'
+        env:
+          GH_TOKEN: ${{ github.token }}
