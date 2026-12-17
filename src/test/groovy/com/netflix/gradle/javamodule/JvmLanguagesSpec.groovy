@@ -30,7 +30,7 @@ class JvmLanguagesSpec extends PluginFixture {
             group = 'com.example'
             version = '1.0'
             repositories { mavenCentral() }
-            java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+            java.toolchain.languageVersion = JavaLanguageVersion.of(${Runtime.version().feature()})
             ${dependency ? "dependencies { implementation '${dependency}' }" : ''}
             application.mainClass = 'entry.Main'
             dependencies {
@@ -116,7 +116,7 @@ class JvmLanguagesSpec extends PluginFixture {
             group = 'com.example'
             version = '1.0'
             repositories { mavenCentral() }
-            java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+            java.toolchain.languageVersion = JavaLanguageVersion.of(${Runtime.version().feature()})
             ${dependency ? "dependencies { implementation '${dependency}' }" : ''}
             dependencies {
                 testImplementation platform('org.junit:junit-bom:5.14.3')
