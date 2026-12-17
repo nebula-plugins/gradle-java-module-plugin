@@ -38,20 +38,24 @@ import org.gradle.api.artifacts.result.ResolvedDependencyResult;
 import org.gradle.api.artifacts.result.ResolvedVariantResult;
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult;
 import org.gradle.api.attributes.AttributeContainer;
+import org.gradle.api.attributes.LibraryElements;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.provider.ListProperty;
 import org.gradle.api.tasks.SourceSet;
+import org.jspecify.annotations.Nullable;
 
 final class DependencyInputs {
     private DependencyInputs() {
     }
 
-    static void wire(Project project, SourceSet sourceSet, ListProperty<ModuleRequirement> requirements,
+    static void wire(Project project, SourceSet sourceSet, ConfigurableFileCollection classpath,
+            ConfigurableFileCollection runtimeClasspath, ListProperty<ModuleRequirement> requirements,
             ListProperty<String> violations) {
         var configurations = project.getConfigurations();
         Configuration compile = configurations.getByName(sourceSet.getCompileClasspathConfigurationName());
-        Configuration api = configurations.getByName(sourceSet.getApiElementsConfigurationName());
-        Configuration runtime = configurations.getByName(sourceSet.getRuntimeElementsConfigurationName());
+        Configuration api = configurations.findByName(sourceSet.getApiElementsConfigurationName());
+        Configuration runtime = configurations.getByName(sourceSet.getRuntimeClasspathConfigurationName());
         var scopes = project.provider(() -> scopes(compile, api, runtime));
         var resolution = compile.getIncoming().getResolutionResult();
         var edges = resolution.getRootComponent().zip(resolution.getRootVariant(), (root, variant) -> {
@@ -71,19 +75,26 @@ final class DependencyInputs {
         });
         var context = edges.zip(scopes, Context::new);
         ObjectFactory objects = project.getObjects();
-        var projection = compile.getIncoming().getArtifacts().getResolvedArtifacts()
-                .zip(context, (artifacts, metadata) -> project(objects, artifacts, metadata));
+        var artifacts = compile.getIncoming().artifactView(view -> view.getAttributes().attribute(
+                LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.class, LibraryElements.JAR)))
+                .getArtifacts();
+        classpath.from(artifacts.getArtifactFiles());
+        runtimeClasspath.setFrom(runtime.getIncoming().artifactView(view -> view.getAttributes().attribute(
+                LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.class, LibraryElements.JAR)))
+                .getFiles());
+        var projection = artifacts.getResolvedArtifacts()
+                .zip(context, (resolved, metadata) -> project(objects, resolved, metadata));
 
         requirements.set(projection.map(Projection::requirements));
         violations.set(projection.map(Projection::violations));
     }
 
-    private static Scopes scopes(Configuration compile, Configuration api, Configuration runtime) {
+    private static Scopes scopes(Configuration compile, @Nullable Configuration api, Configuration runtime) {
         List<String> violations = new ArrayList<>();
         Set<Key> compileKeys = keys(compile, violations);
-        Set<Key> apiKeys = keys(api, violations);
+        Set<Key> apiKeys = api == null ? Set.of() : keys(api, violations);
         Set<Key> runtimeKeys = keys(runtime, violations);
-        return new Scopes(compileKeys, apiKeys, runtimeKeys, files(compile), files(api), files(runtime),
+        return new Scopes(compileKeys, apiKeys, runtimeKeys, files(compile), api == null ? Set.of() : files(api), files(runtime),
                 violations.stream().distinct().sorted().toList());
     }
 
@@ -132,7 +143,7 @@ final class DependencyInputs {
             if (roots.isEmpty() && !fileDependency) {
                 var owner = artifact.getVariant().getOwner();
                 if (!(owner instanceof ModuleComponentIdentifier) && !(owner instanceof ProjectComponentIdentifier)) {
-                    violations.add("Cannot map transformed file dependency to its declaration roles: "
+                    violations.add("Cannot map file dependency to its declaration roles: "
                             + owner.getDisplayName());
                 }
                 continue;

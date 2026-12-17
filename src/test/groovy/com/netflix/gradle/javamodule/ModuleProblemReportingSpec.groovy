@@ -19,7 +19,8 @@ class ModuleProblemReportingSpec extends PluginFixture {
         given:
         library()
         append('build.gradle', configuration)
-        file('legacy').mkdirs()
+        module('first', '1.0', 'fixture.duplicate')
+        module('second', '1.0', 'fixture.duplicate')
         if (reason == 'empty sources') {
             assert file('src/main/java/sample/Library.java').delete()
         }
@@ -55,10 +56,10 @@ class ModuleProblemReportingSpec extends PluginFixture {
         where:
         reason          | configuration                                                                                                                  | detail
         'access'        | "sourceSets.main.javaAccess.opens('java.base', 'java.lang', 'ALL-UNNAMED')"                                                        | 'sourceSets.main.javaAccess'
-        'inventory'     | "dependencies { implementation files('legacy') }"                                                                               | 'Classpath entry is not a named module'
+        'inventory'     | "dependencies { implementation files('repo/fixture/first/1.0/first-1.0.jar', 'repo/fixture/second/1.0/second-1.0.jar') }"          | 'Duplicate module name'
         'compiler'      | "java.modularity.descriptor.requires('java.logging'); tasks.compileJava.options.compilerArgs.add('--limit-modules=java.base')"   | 'java.logging'
         'target'        | 'tasks.compileJava.options.release = 8'                                                                                          | 'target of Java 9 or newer'
-        'empty sources' | ''                                                                                                                             | 'No Java source packages were found'
+        'empty sources' | ''                                                                                                                             | 'No compiled packages were found'
     }
 
     def 'lenient graph analysis captures diagnostics without native compiler errors: #mode'() {
@@ -87,7 +88,8 @@ class ModuleProblemReportingSpec extends PluginFixture {
         file('build/reports/java-module/main.txt').text.contains('module not found: java.logging')
         !file('build/generated/sources/module-info/main/module-info.java').exists()
         !file('build/module-info/main/classes').exists()
-        !file('build/classes/java/main').exists()
+        file('build/classes/java/main/sample/Library.class').isFile()
+        !file('build/classes/module-info/module-info.class').exists()
         run('generateModuleInfo').output.contains('Configuration cache entry reused')
 
         where:
@@ -269,7 +271,6 @@ class ModuleProblemReportingSpec extends PluginFixture {
             access.nativeAccess.add(providers.fileContents(layout.projectDirectory.file('recipient.txt')).asText.map { it.trim() })
             access.finalFieldMutation('example.second')
             access.finalFieldMutation('example.first')
-            tasks.named('generateModuleInfo') { inferProvides = false }
         ''')
         write('recipient.txt', 'java.logging')
 
@@ -279,7 +280,7 @@ class ModuleProblemReportingSpec extends PluginFixture {
         file('build/projection.properties').withInputStream { projected.load(it) }
 
         then:
-        result.tasks*.path.toSet() == [':projection', ':generateModuleInfo'].toSet()
+        result.tasks*.path.toSet() == [':projection', ':compileJava', ':generateJavaAccessMetadata', ':generateModuleInfo'].toSet()
         projected.compiler == '--add-exports=java.base/jdk.internal.misc=com.example.library'
         projected.runtime == '--add-exports=java.base/jdk.internal.misc=com.example.library --add-opens=java.base/java.lang=com.example.library --enable-native-access=ALL-UNNAMED,java.logging --enable-final-field-mutation=example.first,example.second'
         file('build/reports/java-module/main.txt').text.contains('--enable-native-access=ALL-UNNAMED,java.logging')
@@ -300,7 +301,8 @@ class ModuleProblemReportingSpec extends PluginFixture {
         then:
         projected.runtime.contains('--enable-native-access=ALL-UNNAMED,java.base')
         file('build/reports/java-module/main.txt').text.contains('--enable-native-access=ALL-UNNAMED,java.base')
-        !file('build/classes/java/main').exists()
+        file('build/classes/java/main/sample/Library.class').isFile()
+        !file('build/classes/module-info/module-info.class').exists()
         !file('build/resources/main').exists()
     }
 

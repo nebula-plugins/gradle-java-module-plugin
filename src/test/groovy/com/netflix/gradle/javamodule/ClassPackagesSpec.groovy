@@ -11,8 +11,8 @@ import org.gradle.testkit.runner.TaskOutcome
 import org.jspecify.annotations.NullMarked
 
 @NullMarked
-class SourcePackagesSpec extends PluginFixture {
-    def 'content only source processing does not couple descriptor generation to the processor: Java #release'() {
+class ClassPackagesSpec extends PluginFixture {
+    def 'source changes that leave bytecode unchanged do not invalidate generation: Java #release'() {
         given:
         javaProject()
         write('source-template/sample/api/Library.java', 'package sample.api; public class Library {}')
@@ -44,7 +44,7 @@ class SourcePackagesSpec extends PluginFixture {
         first.task(':rewriteGeneratedSources').outcome == TaskOutcome.SUCCESS
         first.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         (release == 17 && compiledDescriptor().exports()*.source() == ['sample.api']) ||
-            (release == 8 && !file('build/classes/java/main/module-info.class').exists())
+            (release == 8 && !file('build/classes/module-info/module-info.class').exists())
 
         when:
         def changed = run('jar', '-Pcomment=second')
@@ -59,7 +59,7 @@ class SourcePackagesSpec extends PluginFixture {
         release << [8, 17]
     }
 
-    def 'source contents and classes within a package do not invalidate its descriptor'() {
+    def 'class changes invalidate dependency analysis even within the same package'() {
         given:
         javaProject()
         write('src/main/java/sample/api/Library.java', '''
@@ -77,7 +77,7 @@ class SourcePackagesSpec extends PluginFixture {
 
         then:
         content.output.contains('Configuration cache entry reused')
-        content.task(':generateModuleInfo').outcome == TaskOutcome.UP_TO_DATE
+        content.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         content.task(':compileJava').outcome == TaskOutcome.SUCCESS
 
         when:
@@ -86,7 +86,7 @@ class SourcePackagesSpec extends PluginFixture {
 
         then:
         added.output.contains('Configuration cache entry reused')
-        added.task(':generateModuleInfo').outcome == TaskOutcome.UP_TO_DATE
+        added.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         file('build/classes/java/main/sample/api/Other.class').isFile()
 
         when:
@@ -101,7 +101,7 @@ class SourcePackagesSpec extends PluginFixture {
         compiledDescriptor().exports()*.source() == ['sample.other']
     }
 
-    def 'package conventions retain source root relative paths and exclusions'() {
+    def 'package conventions use compiled packages and respect source exclusions'() {
         given:
         javaProject()
         append('build.gradle', '''
@@ -136,7 +136,7 @@ class SourcePackagesSpec extends PluginFixture {
         empty.output.contains('Configuration cache entry reused')
         !file('build/generated/sources/module-info/main/module-info.java').exists()
         !file('build/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
 
         when:
         write('src/main/java/sample/other/Library.java', 'package sample.other; public class Library {}')
@@ -148,12 +148,14 @@ class SourcePackagesSpec extends PluginFixture {
         compiledDescriptor().exports()*.source() == ['sample.other']
     }
 
-    def 'generation accepts provider backed package names without project source files'() {
+    def 'generation accepts provider backed package selections'() {
         given:
         javaProject()
+        write('src/main/java/sample/api/Library.java', 'package sample.api; public class Library {}')
+        write('src/main/java/sample/internal/Implementation.java', 'package sample.internal; public class Implementation {}')
         append('build.gradle', '''
             tasks.named('generateModuleInfo') {
-                sourcePackages = providers.gradleProperty('selectedPackage').map { [it] as Set }
+                packages = providers.gradleProperty('selectedPackage').map { [it] as Set }
             }
         ''')
 
@@ -163,6 +165,7 @@ class SourcePackagesSpec extends PluginFixture {
         then:
         result.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         file('build/generated/sources/module-info/main/module-info.java').text.contains('exports sample.api;')
+        !file('build/generated/sources/module-info/main/module-info.java').text.contains('exports sample.internal;')
         run('generateModuleInfo', '-PselectedPackage=sample.api').output.contains('Configuration cache entry reused')
     }
 }

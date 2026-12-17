@@ -14,6 +14,7 @@ import java.util.TreeSet;
 import javax.inject.Inject;
 import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
+import org.gradle.api.file.FileCollection;
 import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.problems.ProblemGroup;
 import org.gradle.api.problems.ProblemId;
@@ -22,6 +23,7 @@ import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.Internal;
+import org.gradle.api.tasks.Nested;
 import org.gradle.internal.jvm.JavaModuleDetector;
 import org.gradle.process.CommandLineArgumentProvider;
 
@@ -32,6 +34,7 @@ public abstract class JavaAccessArguments implements CommandLineArgumentProvider
     public JavaAccessArguments() {
         getDeclaredArguments().convention(List.of());
         getRuntime().convention(true);
+        getClasspathRecipient().convention("");
         getJavaVersion().convention(Runtime.version().feature());
     }
 
@@ -61,6 +64,9 @@ public abstract class JavaAccessArguments implements CommandLineArgumentProvider
     @Internal
     public abstract Property<Integer> getJavaVersion();
 
+    @Input
+    public abstract Property<String> getClasspathRecipient();
+
     @Inject
     protected abstract JavaModuleDetector getJavaModuleDetector();
 
@@ -81,14 +87,50 @@ public abstract class JavaAccessArguments implements CommandLineArgumentProvider
 
     @Override
     public Iterable<String> asArguments() {
-        return getArguments();
+        String recipient = getClasspathRecipient().get();
+        if (getRuntime().get() || recipient.isEmpty()) {
+            return getArguments();
+        }
+        var recipients = new TreeSet<String>();
+        recipients.add(recipient);
+        var projectOutputs = getProjectOutputs().getFiles();
+        for (var entry : getClasspath()) {
+            if (projectOutputs.contains(entry) && entry.exists()) {
+                JavaModuleIdentity.explicitName(entry, getJavaVersion().get()).ifPresent(recipients::add);
+            }
+        }
+        return getArguments().stream().map(argument -> {
+            int equals = argument.lastIndexOf('=');
+            String target = argument.substring(equals + 1);
+            return recipients.contains(target) ? argument.substring(0, equals + 1) + "ALL-UNNAMED" : argument;
+        }).toList();
+    }
+
+    public CommandLineArgumentProvider forModuleCompilation() {
+        return new ModuleArguments(this);
+    }
+
+    private record ModuleArguments(JavaAccessArguments access) implements CommandLineArgumentProvider {
+        @Nested
+        public JavaAccessArguments getAccess() {
+            return access;
+        }
+
+        @Override
+        public Iterable<String> asArguments() {
+            return access.getArguments();
+        }
     }
 
     void check(String taskPath, Iterable<String> arguments) {
+        // Infer at execution time: Gradle's filtered collections are not configuration-cache serializable.
+        check(taskPath, arguments, getJavaModuleDetector().inferModulePath(true, getClasspath()));
+    }
+
+    public void check(String taskPath, Iterable<String> arguments, FileCollection modulePath) {
         var granted = JavaAccessMetadata.parseArguments(arguments);
         var moduleNames = new TreeSet<String>();
-        // Infer at execution time: Gradle's filtered collections are not configuration-cache serializable.
-        for (var entry : getJavaModuleDetector().inferModulePath(true, getClasspath())) {
+        for (var entry : modulePath) {
             moduleNames.add(JavaModuleIdentity.read(entry, getJavaVersion().get()));
         }
         var violations = new ArrayList<String>();

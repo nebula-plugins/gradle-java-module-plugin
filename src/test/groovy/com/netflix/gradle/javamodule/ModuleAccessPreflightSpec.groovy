@@ -28,14 +28,8 @@ class ModuleAccessPreflightSpec extends PluginFixture {
                 options.compilerArgs.addAll(${split} ? ['--add-exports', operand] : ['--add-exports=' + operand])
             }
         """)
-        write('src/main/java/sample/api/Library.java', '''
-            package sample.api;
-            public class Library {
-                public static Object unsafe() { return jdk.internal.misc.Unsafe.getUnsafe(); }
-            }
-        ''')
         run(':jar', '-Precipient=com.example.library')
-        assert file('build/classes/java/main/module-info.class').isFile()
+        assert file('build/classes/module-info/module-info.class').isFile()
 
         when:
         def blocked = run(':jar')
@@ -49,7 +43,7 @@ class ModuleAccessPreflightSpec extends PluginFixture {
         file('build/classes/java/main/sample/api/Library.class').isFile()
         !file('build/generated/sources/module-info/main/module-info.java').exists()
         !file('build/module-info/main/classes/module-info.class').exists()
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         new JarFile(file('build/libs/library-1.0.jar')).withCloseable { jar -> jar.getEntry('module-info.class') == null }
 
         when:
@@ -64,7 +58,7 @@ class ModuleAccessPreflightSpec extends PluginFixture {
 
         then:
         report() == 'ready\ncom.example.library\n'
-        file('build/classes/java/main/module-info.class').withDataInputStream {
+        file('build/classes/module-info/module-info.class').withDataInputStream {
             it.readInt()
             it.readUnsignedShort()
             it.readUnsignedShort() == 65
@@ -74,25 +68,25 @@ class ModuleAccessPreflightSpec extends PluginFixture {
         split << [false, true]
     }
 
-    def 'main access declarations are checked without building their metadata: #declaration'() {
+    def 'main access declarations are checked before descriptor compilation: #declaration'() {
         given:
         library()
         append('build.gradle', """
             sourceSets.main.javaAccess { ${declaration} }
-            tasks.named('generateModuleInfo') { inferProvides = false }
         """)
 
         when:
         def result = run(':generateModuleInfo')
 
         then:
-        result.tasks*.path == [':generateModuleInfo']
+        result.tasks*.path.toSet() == [':compileJava', ':generateJavaAccessMetadata', ':generateModuleInfo'].toSet()
         report().startsWith('unready\n')
         report().contains('sourceSets.main.javaAccess')
         report().contains(argument)
         file('build/module-info/main/module-info.java').isFile()
         !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main').exists()
+        file('build/classes/java/main/sample/api/Library.class').isFile()
+        !file('build/classes/module-info/module-info.class').exists()
         !file('build/resources/main').exists()
 
         when:
@@ -176,11 +170,12 @@ class ModuleAccessPreflightSpec extends PluginFixture {
 
         then:
         result.task(':helperJar').outcome == TaskOutcome.SUCCESS
-        result.task(':compileJava') == null
+        result.task(':compileJava').outcome == TaskOutcome.SUCCESS
         report().startsWith('unready\n')
         report().contains('--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED')
         !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main').exists()
+        file('build/classes/java/main/sample/api/Library.class').isFile()
+        !file('build/classes/module-info/module-info.class').exists()
 
         when:
         def replay = run(':generateModuleInfo')
@@ -220,7 +215,6 @@ class ModuleAccessPreflightSpec extends PluginFixture {
         library()
         append('build.gradle', '''
             sourceSets.test.javaAccess.opens('java.base', 'java.lang', 'ALL-UNNAMED')
-            tasks.named('generateModuleInfo') { inferProvides = false }
             sourceSets.create('unrelated')
             sourceSets.unrelated.javaAccess.nativeAccess('ALL-UNNAMED')
             tasks.register('unusedExec', JavaExec) {
@@ -235,7 +229,7 @@ class ModuleAccessPreflightSpec extends PluginFixture {
         def result = run(':generateModuleInfo')
 
         then:
-        result.tasks*.path == [':generateModuleInfo']
+        result.tasks*.path.toSet() == [':compileJava', ':generateJavaAccessMetadata', ':generateModuleInfo'].toSet()
         report().startsWith('ready\n')
     }
 

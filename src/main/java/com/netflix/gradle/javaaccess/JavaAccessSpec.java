@@ -16,12 +16,12 @@ import java.util.List;
 import java.util.Set;
 import javax.inject.Inject;
 import javax.lang.model.SourceVersion;
+import org.gradle.api.Action;
 import org.gradle.api.Task;
 import org.gradle.api.model.ObjectFactory;
 import org.gradle.api.plugins.JavaApplication;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.SetProperty;
-import org.gradle.api.tasks.TaskCollection;
 import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.JavaCompile;
 import org.gradle.jvm.application.tasks.CreateStartScripts;
@@ -76,30 +76,35 @@ public abstract class JavaAccessSpec {
     protected abstract ObjectFactory getObjects();
 
     /**
-     * Adds runtime grants to a JVM task without replacing its existing arguments.
+     * Supplies access grants to JavaCompile, JavaForkOptions and CreateStartScripts tasks.
      */
-    public void applyTo(JavaForkOptions options) {
+    public Action<Task> getConfigureAccess() {
+        return task -> {
+            if (task instanceof JavaCompile compile) {
+                configure(compile.getOptions());
+            } else if (task instanceof JavaForkOptions options) {
+                configure(options);
+            } else if (task instanceof CreateStartScripts scripts) {
+                configure(scripts);
+            } else {
+                throw new IllegalArgumentException("Unsupported Java access task: " + task.getPath()
+                        + ". Expected JavaCompile, JavaForkOptions or CreateStartScripts.");
+            }
+        };
+    }
+
+    private void configure(JavaForkOptions options) {
         JavaAccessArguments.getOrCreate(options.getJvmArgumentProviders(), getObjects())
                 .getDeclaredArguments().addAll(getRuntimeArguments());
     }
 
-    /**
-     * Adds compiler export grants; opens, native access and final-field mutation are runtime-only.
-     */
-    public void applyTo(CompileOptions options) {
+    private void configure(CompileOptions options) {
         var arguments = JavaAccessArguments.getOrCreate(options.getCompilerArgumentProviders(), getObjects());
         arguments.getRuntime().set(false);
         arguments.getDeclaredArguments().addAll(getCompilerArguments());
     }
 
-    public void applyTo(JavaCompile task) {
-        applyTo(task.getOptions());
-    }
-
-    /**
-     * Adds runtime grants to the current defaults. A later defaultJvmOpts assignment replaces this configuration.
-     */
-    public void applyTo(CreateStartScripts task) {
+    private void configure(CreateStartScripts task) {
         var arguments = defaults(task.getDefaultJvmOpts());
         task.setDefaultJvmOpts(arguments);
         arguments.granted.getDeclaredArguments().addAll(getRuntimeArguments());
@@ -108,28 +113,10 @@ public abstract class JavaAccessSpec {
     /**
      * Adds runtime grants to the shared application defaults.
      */
-    public void applyTo(JavaApplication application) {
+    void configure(JavaApplication application) {
         var arguments = defaults(application.getApplicationDefaultJvmArgs());
         application.setApplicationDefaultJvmArgs(arguments);
         arguments.granted.getDeclaredArguments().addAll(getRuntimeArguments());
-    }
-
-    /**
-     * Configures supported tasks lazily, including tasks registered after this call.
-     */
-    public <T extends Task> void applyTo(TaskCollection<T> tasks) {
-        tasks.configureEach(task -> {
-            if (task instanceof JavaCompile compile) {
-                applyTo(compile);
-            } else if (task instanceof JavaForkOptions options) {
-                applyTo(options);
-            } else if (task instanceof CreateStartScripts scripts) {
-                applyTo(scripts);
-            } else {
-                throw new IllegalArgumentException("Unsupported Java access task: " + task.getPath()
-                        + ". Expected JavaCompile, JavaForkOptions or CreateStartScripts.");
-            }
-        });
     }
 
     public Provider<List<String>> getCompilerArguments() {

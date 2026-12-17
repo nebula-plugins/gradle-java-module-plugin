@@ -51,7 +51,9 @@ abstract class PluginFixture extends Specification {
     }
 
     protected ModuleDescriptor compiledDescriptor() {
-        file('build/classes/java/main/module-info.class').withInputStream { ModuleDescriptor.read(it) }
+        def explicit = file('build/classes/java/main/module-info.class')
+        def descriptor = explicit.isFile() ? explicit : file('build/classes/module-info/module-info.class')
+        descriptor.withInputStream { ModuleDescriptor.read(it) }
     }
 
     protected File file(String path) {

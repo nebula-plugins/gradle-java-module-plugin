@@ -19,8 +19,8 @@ dependencies {
     moduleMetadataCompileOnly gradleApi()
     moduleMetadataCompileOnly 'org.jspecify:jspecify:1.0.0'
     implementation sourceSets.moduleMetadata.output
-    implementation 'org.apache.commons:commons-compress:1.28.0'
     implementation 'org.ow2.asm:asm:9.9'
+    implementation 'org.apache.commons:commons-compress:1.28.0'
     compileOnly 'org.jspecify:jspecify:1.0.0'
     testCompileOnly 'org.jspecify:jspecify:1.0.0'
     testImplementation platform('org.junit:junit-bom:5.14.3')

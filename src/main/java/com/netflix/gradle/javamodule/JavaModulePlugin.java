@@ -7,6 +7,7 @@
  */
 package com.netflix.gradle.javamodule;
 
+import com.netflix.gradle.javaaccess.JavaAccessArguments;
 import com.netflix.gradle.javaaccess.JavaAccessConvention;
 import com.netflix.gradle.javaaccess.JavaAccessSpec;
 import java.io.File;
@@ -21,8 +22,8 @@ import org.gradle.api.Action;
 import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
-import org.gradle.api.artifacts.type.ArtifactTypeDefinition;
-import org.gradle.api.attributes.Attribute;
+import org.gradle.api.Task;
+import org.gradle.api.file.FileCollection;
 import org.gradle.api.file.FileTree;
 import org.gradle.api.jvm.ModularitySpec;
 import org.gradle.api.plugins.ExtensionAware;
@@ -30,16 +31,17 @@ import org.gradle.api.plugins.JavaApplication;
 import org.gradle.api.plugins.JavaPluginExtension;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.ProviderFactory;
+import org.gradle.api.reflect.TypeOf;
 import org.gradle.api.tasks.JavaExec;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.bundling.Jar;
 import org.gradle.api.tasks.compile.CompileOptions;
 import org.gradle.api.tasks.compile.JavaCompile;
+import org.gradle.api.tasks.testing.Test;
 import org.gradle.jvm.application.tasks.CreateStartScripts;
 
 public class JavaModulePlugin implements Plugin<Project> {
-    private static final Attribute<Boolean> NAMED_MODULE = Attribute.of("com.netflix.module.named", Boolean.class);
     private final ProviderFactory providers;
 
     @Inject
@@ -54,16 +56,8 @@ public class JavaModulePlugin implements Plugin<Project> {
         project.getPlugins().withId("application", ignored -> project.getExtensions().getByType(JavaApplication.class)
                 .getMainModule().convention(moduleName));
         project.getPlugins().withId("java", ignored -> {
+            AutomaticModuleNameTransform.configure(project);
             JavaAccessConvention.configure(project);
-            var dependencies = project.getDependencies();
-            dependencies.getArtifactTypes().maybeCreate(ArtifactTypeDefinition.JAR_TYPE)
-                    .getAttributes().attribute(NAMED_MODULE, false);
-            dependencies.registerTransform(AutomaticModuleNameTransform.class, transform -> {
-                transform.getFrom().attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, ArtifactTypeDefinition.JAR_TYPE)
-                        .attribute(NAMED_MODULE, false);
-                transform.getTo().attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, ArtifactTypeDefinition.JAR_TYPE)
-                        .attribute(NAMED_MODULE, true);
-            });
             var javaExtension = project.getExtensions().getByType(JavaPluginExtension.class);
             var modularity = javaExtension.getModularity();
             var javaExtensions = ((ExtensionAware) javaExtension).getExtensions();
@@ -71,15 +65,19 @@ public class JavaModulePlugin implements Plugin<Project> {
             if (javaExtensions.findByName("modularity") == null) {
                 javaExtensions.add(ModularitySpec.class, "modularity", modularity);
             }
-            var descriptor = ((ExtensionAware) modularity).getExtensions()
-                    .create("descriptor", ModuleDescriptorSpec.class);
+            var modularityExtensions = ((ExtensionAware) modularity).getExtensions();
+            var descriptor = modularityExtensions.create("descriptor", ModuleDescriptorSpec.class);
+            modularityExtensions.create("automaticModuleNames", AutomaticModuleNamesSpec.class,
+                    project.getDependencies(), project.getConfigurations(), javaExtension);
+            var configureArguments = ModuleArguments.configure(project.getObjects(), providers,
+                    javaExtension.getToolchain().getLanguageVersion().map(version -> version.asInt())
+                            .orElse(Runtime.version().feature()));
+            modularityExtensions.add(new TypeOf<Action<Task>>() {}, "configureArguments", configureArguments);
+            project.getTasks().withType(JavaCompile.class).configureEach(configureArguments);
+            project.getTasks().withType(JavaExec.class).configureEach(configureArguments);
+            project.getTasks().withType(Test.class).configureEach(configureArguments);
+            project.getTasks().withType(CreateStartScripts.class).configureEach(configureArguments);
             var sourceSets = javaExtension.getSourceSets();
-            sourceSets.configureEach(sourceSet -> {
-                project.getConfigurations().named(sourceSet.getCompileClasspathConfigurationName())
-                        .configure(configuration -> configuration.getAttributes().attribute(NAMED_MODULE, true));
-                project.getConfigurations().named(sourceSet.getRuntimeClasspathConfigurationName())
-                        .configure(configuration -> configuration.getAttributes().attribute(NAMED_MODULE, true));
-            });
             SourceSet main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME);
             project.getTasks().named(main.getJarTaskName(), Jar.class).configure(jar -> {
                 var attributes = jar.getManifest().getAttributes();
@@ -93,6 +91,11 @@ public class JavaModulePlugin implements Plugin<Project> {
             var explicitDescriptors = providers.provider(() -> main.getJava().getSrcDirs().stream()
                     .map(directory -> new File(directory, "module-info.java"))
                     .filter(File::isFile).toList());
+            // Sources compile unnamed; descriptor compilation and published access metadata retain the module name.
+            compile.configure(task -> task.getOptions().getCompilerArgumentProviders().stream()
+                    .filter(JavaAccessArguments.class::isInstance).map(JavaAccessArguments.class::cast)
+                    .forEach(arguments -> arguments.getClasspathRecipient().set(explicitDescriptors.flatMap(files ->
+                            files.isEmpty() ? moduleName : providers.provider(() -> "")))));
             project.getTasks().register("updateModuleInfo", GenerateModuleInfo.class, task -> {
                 conventions.execute(task);
                 task.setDescription("Updates a source module descriptor when the project is ready.");
@@ -107,28 +110,38 @@ public class JavaModulePlugin implements Plugin<Project> {
                             : files.get(0);
                 })));
             });
+            var descriptorCompilation = registerDescriptorCompilation(project, main, compile, generate,
+                    main.getOutput().getClassesDirs());
+            var generatedClasses = explicitDescriptors.map(List::isEmpty).flatMap(absent -> absent
+                    ? descriptorCompilation.map(value -> List.of(value.getDestinationDirectory().get().getAsFile()))
+                    : providers.provider(() -> List.<File>of()));
+            main.getOutput().dir(generatedClasses);
             var generatedSources = explicitDescriptors.map(List::isEmpty).flatMap(absent -> absent
                     ? generate.map(value -> List.of(value.getDescriptorSourceFile().get().getAsFile().getParentFile()))
                     : providers.provider(() -> List.<File>of()));
-            main.getAllJava().srcDir(generatedSources);
-            main.getAllSource().srcDir(generatedSources);
-            compile.configure(task -> task.source(generatedSources));
-            project.getPlugins().withId("application", application -> configureApplication(project, compile, moduleName));
+            project.getTasks().withType(Jar.class).configureEach(task -> {
+                if (task.getName().equals(main.getSourcesJarTaskName())) {
+                    task.from(generatedSources);
+                }
+            });
+            ModuleTestConvention.configure(project, this, main, moduleName);
+            project.getPlugins().withId("application", application ->
+                    configureApplication(project, compile, descriptorCompilation, explicitDescriptors, moduleName));
             project.getPlugins().withId("maven-publish", publishing ->
                     ModulePublicationSupport.configure(project, main, compile, generate));
         });
     }
 
-    private void configureGeneration(Project project, SourceSet main, TaskProvider<JavaCompile> compile,
+    void configureGeneration(Project project, SourceSet main, TaskProvider<JavaCompile> compile,
             Provider<String> moduleName, ModuleDescriptorSpec descriptor, GenerateModuleInfo task) {
         task.setDescription("Generates a Java module descriptor when the project is ready.");
         task.setGroup("build");
         task.getModuleName().convention(moduleName);
-        var sources = main.getJava().matching(patterns -> patterns.exclude("**/module-info.java"));
-        // Source directories retain producer dependencies; only the derived package names are task inputs.
-        task.getSourcePackages().convention(main.getJava().getSourceDirectories().getElements()
-                .map(ignored -> sourcePackages(sources)));
-        task.getClasspath().from(main.getCompileClasspath());
+        var classes = main.getOutput().getClassesDirs();
+        task.getCompiledClasses().from(classes);
+        var classFiles = classes.getAsFileTree().matching(patterns -> patterns
+                .include("**/*.class").exclude("**/module-info.class"));
+        task.getPackages().convention(classFiles.getElements().map(ignored -> classPackages(classFiles)));
         task.getJavaCompiler().set(compile.flatMap(JavaCompile::getJavaCompiler));
         task.getCompilationOptions().set(project.provider(() -> compilationOptions(project, compile.get().getOptions())));
         task.getCompilationSourceCompatibility().set(project.provider(() ->
@@ -137,7 +150,8 @@ public class JavaModulePlugin implements Plugin<Project> {
                 compile.get().getTargetCompatibility()));
         task.getModularity().getInferModulePath().convention(compile.flatMap(java ->
                 java.getModularity().getInferModulePath()));
-        DependencyInputs.wire(project, main, task.getRequirements(), task.getDependencyViolations());
+        DependencyInputs.wire(project, main, task.getClasspath(), task.getRuntimeClasspath(),
+                task.getRequirements(), task.getDependencyViolations());
         task.getOpen().convention(descriptor.getOpen());
         task.getUses().set(descriptor.getUses());
         // Realize descriptor declarations, not tasks, including entries registered through the container API.
@@ -155,17 +169,48 @@ public class JavaModulePlugin implements Plugin<Project> {
         descriptor.getExports().all(export -> task.getExports().put(export.getName(), export.getTargets()));
         descriptor.getOpens().all(open -> task.getOpens().put(open.getName(), open.getTargets()));
         descriptor.getProvides().all(service -> task.getProvides().put(service.getName(), service.getProviders()));
-        var serviceFiles = main.getResources().matching(patterns -> patterns.include("META-INF/services/*"));
-        task.getServiceFiles().from(task.getInferProvides().map(infer -> infer ? serviceFiles : List.of()));
+        var serviceFiles = main.getResources().matching(patterns -> patterns.include("META-INF/services/*"))
+                .plus(classes.getAsFileTree().matching(patterns -> patterns.include("META-INF/services/*")));
+        task.getServiceFiles().from(serviceFiles);
         task.getAccessArguments().set(project.provider(() ->
                 accessArguments(project, main, task.getModuleName().get())));
-        String output = task.getName().equals("generateModuleInfo") ? "main" : "update";
+        String output = task.getName().equals("updateModuleInfo") ? "update" : main.getName();
         task.getCandidateDescriptor().convention(project.getLayout().getBuildDirectory()
                 .file("module-info/" + output + "/module-info.java"));
         task.getDescriptorSourceFile().convention(project.getLayout().getBuildDirectory()
                 .file("generated/sources/module-info/" + output + "/module-info.java"));
         task.getReadinessReport().convention(project.getLayout().getBuildDirectory()
                 .file("reports/java-module/" + output + ".txt"));
+    }
+
+    TaskProvider<JavaCompile> registerDescriptorCompilation(Project project, SourceSet sourceSet,
+            TaskProvider<JavaCompile> compile, TaskProvider<GenerateModuleInfo> generate, FileCollection classes) {
+        var name = providers.fileContents(generate.flatMap(GenerateModuleInfo::getReadinessReport)).getAsText()
+                .map(report -> report.startsWith("ready\n") ? report.lines().skip(1).findFirst().orElseThrow() : "")
+                .orElse("");
+        return project.getTasks().register(sourceSet.getTaskName("compile", "ModuleInfo"), JavaCompile.class, task -> {
+            task.setDescription("Compiles the generated module descriptor.");
+            task.setGroup("build");
+            task.source(generate.flatMap(GenerateModuleInfo::getDescriptorSourceFile)
+                    .map(file -> file.getAsFile().getParentFile()));
+            task.setClasspath(project.files(generate.map(GenerateModuleInfo::getModuleClasspath)));
+            task.getJavaCompiler().set(compile.flatMap(JavaCompile::getJavaCompiler));
+            task.getConventionMapping().map("sourceCompatibility", () -> compile.get().getSourceCompatibility());
+            task.getConventionMapping().map("targetCompatibility", () -> compile.get().getTargetCompatibility());
+            var options = task.getOptions();
+            options.getRelease().set(compile.flatMap(value -> value.getOptions().getRelease()));
+            options.getJavaModuleVersion().set(compile.flatMap(value -> value.getOptions().getJavaModuleVersion()));
+            options.getJavaModuleMainClass().set(compile.flatMap(value -> value.getOptions().getJavaModuleMainClass()));
+            options.setAnnotationProcessorPath(project.files());
+            var arguments = project.getObjects().newInstance(ModuleCompilationArguments.class);
+            arguments.getModuleName().set(name);
+            arguments.getCompiledClasses().from(classes);
+            arguments.getCompilationOptions().set(generate.flatMap(GenerateModuleInfo::getCompilationOptions));
+            options.getCompilerArgumentProviders().add(arguments);
+            String output = sourceSet.getName().equals(SourceSet.MAIN_SOURCE_SET_NAME)
+                    ? "module-info" : sourceSet.getName() + "-module-info";
+            task.getDestinationDirectory().set(project.getLayout().getBuildDirectory().dir("classes/" + output));
+        });
     }
 
     private static CompileOptions compilationOptions(Project project, CompileOptions source) {
@@ -179,7 +224,9 @@ public class JavaModulePlugin implements Plugin<Project> {
         options.setVerbose(source.isVerbose());
         options.setListFiles(source.isListFiles());
         options.setCompilerArgs(new ArrayList<>(source.getCompilerArgs()));
-        options.getCompilerArgumentProviders().addAll(source.getCompilerArgumentProviders());
+        source.getCompilerArgumentProviders().stream().filter(arguments -> !(arguments instanceof ModuleArguments))
+                .forEach(arguments -> options.getCompilerArgumentProviders().add(
+                        arguments instanceof JavaAccessArguments access ? access.forModuleCompilation() : arguments));
         options.setBootstrapClasspath(source.getBootstrapClasspath());
         options.setExtensionDirs(source.getExtensionDirs());
         options.getRelease().set(source.getRelease());
@@ -198,12 +245,12 @@ public class JavaModulePlugin implements Plugin<Project> {
         return options;
     }
 
-    private static Set<String> sourcePackages(FileTree sources) {
+    private static Set<String> classPackages(FileTree classes) {
         Set<String> packages = new TreeSet<>();
-        sources.visit(details -> {
-            if (!details.isDirectory() && details.getName().endsWith(".java")) {
+        classes.visit(details -> {
+            if (!details.isDirectory() && details.getName().endsWith(".class")) {
                 String name = details.getRelativePath().getParent().getPathString().replace('/', '.');
-                if (!name.isEmpty() || !details.getName().equals("package-info.java")) {
+                if (!name.isEmpty() || !details.getName().equals("package-info.class")) {
                     packages.add(name);
                 }
             }
@@ -211,13 +258,16 @@ public class JavaModulePlugin implements Plugin<Project> {
         return packages;
     }
 
-    private void configureApplication(Project project, TaskProvider<JavaCompile> compile, Provider<String> moduleName) {
+    private void configureApplication(Project project, TaskProvider<JavaCompile> compile,
+            TaskProvider<JavaCompile> descriptorCompilation, Provider<List<File>> explicitDescriptors,
+            Provider<String> moduleName) {
         var application = project.getExtensions().getByType(JavaApplication.class);
         var inference = project.getExtensions().getByType(JavaPluginExtension.class).getModularity().getInferModulePath();
         // FileContents keeps this deferred across configuration-cache storage, unlike a plain file-existence check.
-        var hasDescriptor = providers.fileContents(
-                compile.flatMap(java -> java.getDestinationDirectory().file("module-info.class")))
-                .getAsBytes().map(bytes -> true).orElse(false);
+        var descriptor = explicitDescriptors.flatMap(files -> files.isEmpty()
+                ? descriptorCompilation.flatMap(java -> java.getDestinationDirectory().file("module-info.class"))
+                : compile.flatMap(java -> java.getDestinationDirectory().file("module-info.class")));
+        var hasDescriptor = providers.fileContents(descriptor).getAsBytes().map(bytes -> true).orElse(false);
         project.getTasks().named("run", JavaExec.class).configure(task -> {
             var available = task.getMainModule().orElse("").flatMap(requested -> moduleName.zip(hasDescriptor,
                     (own, present) -> !requested.equals(own) || present));

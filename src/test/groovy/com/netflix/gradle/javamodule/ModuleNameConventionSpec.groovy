@@ -14,22 +14,22 @@ import java.util.jar.JarFile
 
 @NullMarked
 class ModuleNameConventionSpec extends PluginFixture {
-    def 'application descriptor and manifest share the coordinate convention [application first: #applicationFirst]'() {
+    def 'application descriptor and manifest share the name convention [#group:#name, application first: #applicationFirst]'() {
         given:
-        write('settings.gradle', "rootProject.name = 'spectator-ext-jvm'")
+        write('settings.gradle', "rootProject.name = '${name}'")
         def plugins = applicationFirst
             ? "id 'application'; id 'com.netflix.nebula.java-module'"
             : "id 'com.netflix.nebula.java-module'; id 'application'"
         write('build.gradle', """
             plugins { ${plugins} }
-            group = 'com.netflix.spectator'
+            group = '${group}'
             version = '1.0'
             application {
                 mainClass = 'sample.Main'
                 applicationName = 'launcher'
             }
             assert extensions.findByName('javaModule') == null
-            assert application.mainModule.get() == 'com.netflix.spectator.ext.jvm'
+            assert application.mainModule.get() == '${expected}'
         """)
         mainSource()
 
@@ -37,24 +37,28 @@ class ModuleNameConventionSpec extends PluginFixture {
         def result = run(':run', ':installDist')
 
         then:
-        result.output.contains('application-module=com.netflix.spectator.ext.jvm')
-        compiledDescriptor().name() == 'com.netflix.spectator.ext.jvm'
-        new JarFile(file('build/libs/spectator-ext-jvm-1.0.jar')).withCloseable { jar ->
-            jar.manifest.mainAttributes.getValue('Automatic-Module-Name') == 'com.netflix.spectator.ext.jvm'
+        result.output.contains("application-module=${expected}")
+        compiledDescriptor().name() == expected
+        new JarFile(file("build/libs/${name}-1.0.jar")).withCloseable { jar ->
+            jar.manifest.mainAttributes.getValue('Automatic-Module-Name') == expected
         }
-        file('build/install/launcher/bin/launcher').text.contains('com.netflix.spectator.ext.jvm/sample.Main')
+        file('build/install/launcher/bin/launcher').text.contains("${expected}/sample.Main")
 
         when:
         def replay = run(':run', ':installDist')
 
         then:
         replay.output.contains('Configuration cache entry reused')
-        replay.output.contains('application-module=com.netflix.spectator.ext.jvm')
+        replay.output.contains("application-module=${expected}")
         replay.task(':generateModuleInfo').outcome == TaskOutcome.UP_TO_DATE
         replay.task(':startScripts').outcome == TaskOutcome.UP_TO_DATE
 
         where:
-        applicationFirst << [false, true]
+        group                   | name                | expected                        | applicationFirst
+        'com.netflix.spectator'  | 'spectator-ext-jvm'  | 'com.netflix.spectator.ext.jvm'  | false
+        'com.netflix.spectator'  | 'spectator-ext-jvm'  | 'com.netflix.spectator.ext.jvm'  | true
+        ''                      | 'app'               | 'app'                           | false
+        ''                      | 'demo-app'          | 'demo.app'                      | true
     }
 
     def 'explicit application configuration overrides only its launch convention [before plugin: #before]'() {

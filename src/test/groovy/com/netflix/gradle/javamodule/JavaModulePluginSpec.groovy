@@ -41,7 +41,7 @@ class JavaModulePluginSpec extends PluginFixture {
 
         then:
         result.task(':compileJava').outcome == TaskOutcome.SUCCESS
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         new JarFile(file('build/libs/library.jar')).withCloseable { jar ->
             def metadata = jar.getEntry('META-INF/com.netflix.module.ModuleRuntimeAccess.properties')
             assert metadata != null
@@ -61,17 +61,45 @@ class JavaModulePluginSpec extends PluginFixture {
         javaFirst << [false, true]
     }
 
-    def 'plugin is inert without the Java plugin'() {
+    def 'plugin is inert without Java [base plugin: #basePlugin, module first: #moduleFirst]'() {
         given:
         write('settings.gradle', "rootProject.name = 'library'")
-        write('build.gradle', "plugins { id 'com.netflix.nebula.java-module' }")
+        def plugins = ["id 'com.netflix.nebula.java-module'"]
+        if (basePlugin != 'none') {
+            plugins.add(moduleFirst ? 1 : 0, "id '${basePlugin}'")
+        }
+        write('build.gradle', "plugins { ${plugins.join('; ')} }\n" + '''
+            assert !plugins.hasPlugin('java')
+            assert !plugins.hasPlugin('java-library')
+            assert !plugins.hasPlugin('application')
+            assert !plugins.hasPlugin('maven-publish')
+            assert !tasks.names.any { it in ['generateModuleInfo', 'compileModuleInfo', 'updateModuleInfo', 'generateJavaAccessMetadata'] }
+            assert configurations.findByName('compileClasspath') == null
+            def java = extensions.findByName('java')
+            if (java != null) {
+                assert java.sourceSets.empty
+                assert java.modularity.extensions.findByName('descriptor') == null
+                assert java.modularity.extensions.findByName('automaticModuleNames') == null
+                assert java.modularity.extensions.findByName('configureArguments') == null
+            }
+            tasks.register('unusedCompiler', JavaCompile) {
+                throw new GradleException('An unrelated compiler was realized')
+            }
+        ''')
 
         expect:
         run('help').task(':help').outcome == TaskOutcome.SUCCESS
         !file('build/generated/sources/module-info/main/module-info.java').exists()
+        !file('build/reports/java-module').exists()
+        run('help').output.contains('Configuration cache entry reused')
+
+        where:
+        [basePlugin, moduleFirst] << [['none', false]] + ['base', 'java-base', 'groovy-base', 'scala-base'].collectMany {
+            [[it, false], [it, true]]
+        }
     }
 
-    def 'normal compilation and packaging own the generated descriptor'() {
+    def 'packaging includes the descriptor without adding it to source compilation'() {
         given:
         javaProject()
         write('src/main/java/sample/api/Library.java', '''
@@ -84,8 +112,8 @@ class JavaModulePluginSpec extends PluginFixture {
         ''')
         write('build.gradle', file('build.gradle').text + '''
             def descriptorSources = layout.buildDirectory.dir('generated/sources/module-info/main').get().asFile
-            assert sourceSets.main.allJava.srcDirs.contains(descriptorSources)
-            assert sourceSets.main.allSource.srcDirs.contains(descriptorSources)
+            assert !sourceSets.main.allJava.srcDirs.contains(descriptorSources)
+            assert !sourceSets.main.allSource.srcDirs.contains(descriptorSources)
             assert !sourceSets.main.java.srcDirs.contains(descriptorSources)
         ''')
 
@@ -132,7 +160,7 @@ class JavaModulePluginSpec extends PluginFixture {
 
         then:
         result.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
-        result.task(':compileJava') == null
+        result.task(':compileJava').outcome == TaskOutcome.SUCCESS
         new JarFile(file('build/libs/library-1.0-sources.jar')).withCloseable { jar ->
             jar.getEntry('module-info.java') != null && jar.getEntry('sample/api/Library.java') != null
         }
@@ -143,7 +171,7 @@ class JavaModulePluginSpec extends PluginFixture {
         javaProject()
         write('src/main/java/sample/api/Library.java', 'package sample.api; public class Library {}')
         run('jar')
-        assert file('build/classes/java/main/module-info.class').isFile()
+        assert file('build/classes/module-info/module-info.class').isFile()
 
         when:
         write('src/main/java/Legacy.java', 'public class Legacy {}')
@@ -151,7 +179,7 @@ class JavaModulePluginSpec extends PluginFixture {
 
         then:
         !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         file('build/classes/java/main/Legacy.class').isFile()
         unready.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         file('build/reports/java-module/main.txt').text.contains('unnamed package')
@@ -282,7 +310,7 @@ class JavaModulePluginSpec extends PluginFixture {
 
         expect:
         run('jar').task(':compileJava').outcome == TaskOutcome.SUCCESS
-        file('build/classes/java/main/module-info.class').withDataInputStream {
+        file('build/classes/module-info/module-info.class').withDataInputStream {
             it.readInt()
             it.readUnsignedShort()
             it.readUnsignedShort() == 65
@@ -319,7 +347,7 @@ class JavaModulePluginSpec extends PluginFixture {
         expect:
         run('jar').task(':compileJava').outcome == TaskOutcome.SUCCESS
         file('build/reports/java-module/main.txt').text.contains("Invalid module name 'com.class.library'")
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         file('build/classes/java/main/sample/api/Library.class').isFile()
     }
 
@@ -332,14 +360,14 @@ class JavaModulePluginSpec extends PluginFixture {
         expect:
         run('jar').task(':compileJava').outcome == TaskOutcome.SUCCESS
         file('build/reports/java-module/main.txt').text.contains('target of Java 9 or newer')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         file('build/classes/java/main/sample/api/Library.class').isFile()
 
         where:
         configuration << ['options.release = 8', "sourceCompatibility = '1.8'"]
     }
 
-    def 'unnamed dependencies withhold the descriptor until they can be transformed'() {
+    def 'unnamed dependencies remain on the classpath alongside the generated descriptor'() {
         given:
         javaProject()
         def library = file('libs/dependency.jar')
@@ -350,8 +378,8 @@ class JavaModulePluginSpec extends PluginFixture {
 
         expect:
         run('jar').task(':compileJava').outcome == TaskOutcome.SUCCESS
-        file('build/reports/java-module/main.txt').text.contains('Classpath entry is not a named module')
-        !file('build/classes/java/main/module-info.class').exists()
+        file('build/reports/java-module/main.txt').text.startsWith('ready\n')
+        compiledDescriptor().requires()*.name() == ['java.base']
         file('build/module-info/main/module-info.java').isFile()
         file('build/classes/java/main/sample/api/Library.class').isFile()
     }

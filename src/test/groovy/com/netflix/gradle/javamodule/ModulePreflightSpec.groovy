@@ -16,7 +16,7 @@ import java.util.jar.JarOutputStream
 
 @NullMarked
 class ModulePreflightSpec extends PluginFixture {
-    def 'generation owns the full pipeline without compiling project sources'() {
+    def 'generation analyzes compiled classes without compiling the descriptor'() {
         given:
         library()
         def dependency = module('dependency', '1.0', 'fixture.dependency')
@@ -34,10 +34,10 @@ class ModulePreflightSpec extends PluginFixture {
         report().startsWith('ready\n')
         file('build/generated/sources/module-info/main/module-info.java').isFile()
         file('build/module-info/main/module-info.java').isFile()
-        java.nio.file.Files.walk(file('build').toPath()).withCloseable { paths ->
-            paths.noneMatch { it.toString().endsWith('.class') }
-        }
-        !file('build/classes/java/main').exists()
+        generated.task(':compileJava').outcome == TaskOutcome.SUCCESS
+        generated.task(':compileModuleInfo') == null
+        file('build/classes/java/main/sample/api/Library.class').isFile()
+        !file('build/classes/module-info/module-info.class').exists()
 
         when:
         run(':generateModuleInfo', '-PclasspathOnly')
@@ -100,7 +100,7 @@ class ModulePreflightSpec extends PluginFixture {
         def allowed = run('generateModuleInfo', '-PallowLogging')
 
         then:
-        allowed.task(':compileJava') == null
+        allowed.task(':compileJava').outcome == TaskOutcome.SUCCESS
         report().startsWith('ready\n')
         file('build/generated/sources/module-info/main/module-info.java').isFile()
         run('generateModuleInfo', '-PallowLogging').output.contains('Configuration cache entry reused')
@@ -131,7 +131,7 @@ class ModulePreflightSpec extends PluginFixture {
         then:
         report().startsWith('ready\n')
         file('build/generated/sources/module-info/main/module-info.java').isFile()
-        result.task(':compileJava') == null
+        result.task(':compileJava').outcome == TaskOutcome.SUCCESS
         run('generateModuleInfo').output.contains('Configuration cache entry reused')
     }
 
@@ -147,7 +147,8 @@ class ModulePreflightSpec extends PluginFixture {
 
         then:
         def failure = thrown(UnexpectedBuildFailure)
-        failure.buildResult.task(':generateModuleInfo').outcome == TaskOutcome.FAILED
+        failure.buildResult.task(':compileJava').outcome == TaskOutcome.FAILED
+        failure.buildResult.task(':generateModuleInfo') == null
         failure.buildResult.output.contains('invalid flag: --not-a-javac-option')
         !file('build/reports/java-module/main.txt').exists()
     }
@@ -156,7 +157,7 @@ class ModulePreflightSpec extends PluginFixture {
         given:
         library()
         run(':jar')
-        assert file('build/classes/java/main/module-info.class').isFile()
+        assert file('build/classes/module-info/module-info.class').isFile()
 
         when:
         assert file('src/main/java/sample/api/Library.java').delete()
@@ -166,8 +167,8 @@ class ModulePreflightSpec extends PluginFixture {
         !file('build/generated/sources/module-info/main/module-info.java').exists()
         !file('build/module-info/main/module-info.java').exists()
         !file('build/module-info/main/classes/module-info.class').exists()
-        !file('build/classes/java/main/module-info.class').exists()
-        report() == 'unready\nNo Java source packages were found.\n'
+        !file('build/classes/module-info/module-info.class').exists()
+        report() == 'unready\nNo compiled packages were found.\n'
 
         when:
         def empty = run(':jar')
@@ -177,7 +178,7 @@ class ModulePreflightSpec extends PluginFixture {
         empty.task(':compileJava').outcome == TaskOutcome.NO_SOURCE
     }
 
-    def 'a valid graph exposes the full descriptor to ordinary compilation'() {
+    def 'a valid graph exposes the full descriptor to descriptor compilation'() {
         given:
         library()
         module('dependency', '1.0', 'fixture.dependency')
@@ -226,6 +227,29 @@ class ModulePreflightSpec extends PluginFixture {
         report().startsWith('ready\n')
     }
 
+    def 'runtime project jars are built before generation for #javaPlugin'() {
+        given:
+        library(javaPlugin)
+        producer('missing', 'module fixture.missing {}')
+        producer('dependency', 'module fixture.dependency { requires fixture.missing; }')
+        append('dependency/build.gradle', "\ndependencies { compileOnly project(':missing') }\n")
+        append('build.gradle', "\ndependencies { runtimeOnly project(':dependency') }\n")
+
+        when:
+        def result = run(':generateModuleInfo')
+
+        then:
+        result.task(':dependency:jar').outcome == TaskOutcome.SUCCESS
+        result.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
+        report().contains('Runtime module graph analysis failed')
+        report().contains('fixture.missing')
+        !file('build/generated/sources/module-info/main/module-info.java').exists()
+        run(':generateModuleInfo').output.contains('Configuration cache entry reused')
+
+        where:
+        javaPlugin << ['java', 'java-library']
+    }
+
     def 'missing static requirements of binary dependencies remain optional'() {
         given:
         library()
@@ -254,7 +278,7 @@ class ModulePreflightSpec extends PluginFixture {
         run(':jar').task(':compileJava').outcome == TaskOutcome.SUCCESS
         report().contains('module not found: fixture.missing')
         !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'present binary static requirements participate in cycle detection'() {
@@ -272,7 +296,7 @@ class ModulePreflightSpec extends PluginFixture {
         run(':jar').task(':compileJava').outcome == TaskOutcome.SUCCESS
         report().contains('cyclic dependence')
         !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'cyclic graph transitions remove stale descriptors without cleaning'() {
@@ -290,7 +314,7 @@ class ModulePreflightSpec extends PluginFixture {
             dependencies { implementation files(artifact) }
         ''')
         run(':jar')
-        assert file('build/classes/java/main/module-info.class').isFile()
+        assert file('build/classes/module-info/module-info.class').isFile()
 
         when:
         run(':jar', '-Pcycle')
@@ -299,7 +323,7 @@ class ModulePreflightSpec extends PluginFixture {
         report().contains('cyclic dependence')
         report().contains('Module graph analysis failed')
         !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         !file('build/module-info/main/classes/module-info.class').exists()
         new JarFile(file('build/libs/library-1.0.jar')).withCloseable { jar -> jar.getEntry('module-info.class') == null }
 
@@ -333,7 +357,7 @@ class ModulePreflightSpec extends PluginFixture {
         report().contains("Duplicate module name 'fixture.duplicate'")
         report().contains('first-1.0.jar')
         report().contains('second-1.0.jar')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'concealed dependency packages must not overlap'() {
@@ -351,7 +375,7 @@ class ModulePreflightSpec extends PluginFixture {
         report().contains("Split package 'hidden'")
         report().contains('fixture.left')
         report().contains('fixture.right')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'project packages must not overlap concealed dependency packages'() {
@@ -368,10 +392,10 @@ class ModulePreflightSpec extends PluginFixture {
         report().contains("Split package 'sample.api'")
         report().contains('com.example.library')
         report().contains('fixture.dependency')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
-    def 'every compile artifact needs a Gradle-recognized module identity'() {
+    def 'unnamed transitive dependencies stay on the classpath without blocking named requirements'() {
         given:
         library()
         module('direct', '1.0', 'fixture.direct')
@@ -392,33 +416,34 @@ class ModulePreflightSpec extends PluginFixture {
         run(':jar')
 
         then:
-        report().contains('Classpath entry is not a named module')
-        report().contains('legacy-1.0.jar')
-        !file('build/classes/java/main/module-info.class').exists()
+        report().startsWith('ready\n')
+        compiledDescriptor().requires()*.name().contains('fixture.direct')
+        !compiledDescriptor().requires()*.name().contains('legacy')
     }
 
-    def 'generation derives packages from layout without reading source contents'() {
+    def 'generation derives package names from compiled classes rather than source layout'() {
         given:
         library()
-        write('src/main/java/sample/api/Library.java', 'This is deliberately not Java source.')
+        write('src/main/java/sample/api/Library.java', 'package actual.api; public class Library {}')
 
         when:
         def result = run(':generateModuleInfo')
 
         then:
-        result.task(':compileJava') == null
+        result.task(':compileJava').outcome == TaskOutcome.SUCCESS
         report().startsWith('ready\n')
-        file('build/generated/sources/module-info/main/module-info.java').text.contains('exports sample.api;')
-        !file('build/module-info/main/classes').exists()
-        !file('build/classes/java/main').exists()
+        file('build/generated/sources/module-info/main/module-info.java').text.contains('exports actual.api;')
+        !file('build/generated/sources/module-info/main/module-info.java').text.contains('exports sample.api;')
+        file('build/classes/java/main/actual/api/Library.class').isFile()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'package conventions follow configured source roots and source removal'() {
         given:
         library()
         append('build.gradle', "\nsourceSets.main.java.setSrcDirs(['custom/java', 'other/java'])\n")
-        write('custom/java/alpha/api/One.java', 'Not parsed.')
-        write('other/java/beta/internal/Two.java', 'Not parsed either.')
+        write('custom/java/alpha/api/One.java', 'package alpha.api; public class One {}')
+        write('other/java/beta/internal/Two.java', 'package beta.internal; public class Two {}')
 
         when:
         run(':generateModuleInfo')
@@ -438,7 +463,7 @@ class ModulePreflightSpec extends PluginFixture {
         !file('build/generated/sources/module-info/main/module-info.java').text.contains('beta.internal')
     }
 
-    def 'manual generation does not parse or depend on an existing descriptor'() {
+    def 'manual generation preserves an invalid source descriptor when source compilation fails'() {
         given:
         library()
         run(':generateModuleInfo')
@@ -448,8 +473,9 @@ class ModulePreflightSpec extends PluginFixture {
         run(':generateModuleInfo')
 
         then:
-        report() == 'ready\ncom.example.library\n'
-        file('build/generated/sources/module-info/main/module-info.java').isFile()
+        def failure = thrown(UnexpectedBuildFailure)
+        failure.buildResult.task(':compileJava').outcome == TaskOutcome.FAILED
+        failure.buildResult.task(':generateModuleInfo') == null
         file('src/main/java/module-info.java').text == 'This descriptor is left to normal compilation.'
     }
 
@@ -466,7 +492,7 @@ class ModulePreflightSpec extends PluginFixture {
         expect:
         run(':jar').task(':dependency:compileJava').outcome == TaskOutcome.SUCCESS
         file('build/generated/sources/module-info/main/module-info.java').text.contains('requires transitive fixture.dependency;')
-        file('build/classes/java/main/module-info.class').withDataInputStream {
+        file('build/classes/module-info/module-info.class').withDataInputStream {
             it.readInt()
             it.readUnsignedShort()
             it.readUnsignedShort() == 65
@@ -485,7 +511,7 @@ class ModulePreflightSpec extends PluginFixture {
         expect:
         run(':jar').task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         !file('build/module-info/main/classes').exists()
-        file('build/classes/java/main/module-info.class').withDataInputStream {
+        file('build/classes/module-info/module-info.class').withDataInputStream {
             it.readInt()
             it.readUnsignedShort()
             it.readUnsignedShort() == 53
@@ -513,7 +539,7 @@ class ModulePreflightSpec extends PluginFixture {
         expect:
         run(':jar').task(':compileJava').outcome == TaskOutcome.SUCCESS
         report().contains('Module graph analysis failed')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'disabling module path inference removes stale outputs and recovers without cleaning'() {
@@ -525,7 +551,7 @@ class ModulePreflightSpec extends PluginFixture {
             tasks.compileJava.modularity.inferModulePath = !providers.gradleProperty('classpathOnly').isPresent()
         """)
         run(':jar')
-        assert file('build/classes/java/main/module-info.class').isFile()
+        assert file('build/classes/module-info/module-info.class').isFile()
 
         when:
         def disabled = run(':jar', '-PclasspathOnly')
@@ -536,7 +562,7 @@ class ModulePreflightSpec extends PluginFixture {
         report() == 'disabled\nModule-path inference is disabled.\n'
         !file('build/module-info/main/classes/module-info.class').exists()
         !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         file('build/classes/java/main/sample/api/Library.class').isFile()
 
         when:
@@ -569,8 +595,9 @@ class ModulePreflightSpec extends PluginFixture {
         !file('build/tmp/generateModuleInfo/probe/module-info.java').exists()
     }
 
-    private void library() {
+    private void library(String javaPlugin = 'java-library') {
         javaProject()
+        file('build.gradle').text = file('build.gradle').text.replace("id 'java-library'", "id '${javaPlugin}'")
         write('src/main/java/sample/api/Library.java', 'package sample.api; public class Library {}')
     }
 

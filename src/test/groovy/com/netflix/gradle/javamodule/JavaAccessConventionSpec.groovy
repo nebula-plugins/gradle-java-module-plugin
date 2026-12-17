@@ -283,7 +283,8 @@ class JavaAccessConventionSpec extends PluginFixture {
             }
             tasks.named<JavaExec>("run") {
                 onlyIf {
-                    println("ACCESS run=" + jvmArgumentProviders.flatMap { it.asArguments() })
+                    println("ACCESS run=" + jvmArgumentProviders.flatMap { it.asArguments() }
+                        .filter { it.startsWith("--enable-native-access=") })
                     false
                 }
             }

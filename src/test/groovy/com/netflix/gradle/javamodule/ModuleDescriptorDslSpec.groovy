@@ -37,9 +37,6 @@ class ModuleDescriptorDslSpec extends PluginFixture {
                     }
                 }
             }
-            tasks.withType(com.netflix.gradle.javamodule.GenerateModuleInfo).configureEach {
-                inferExports = false
-            }
         ''')
 
         when:
@@ -104,13 +101,14 @@ class ModuleDescriptorDslSpec extends PluginFixture {
 
         then:
         compiledDescriptor().requires().find { it.name() == 'java.logging' }.modifiers()*.name().toSet() == ['STATIC', 'TRANSITIVE'].toSet()
+        compiledDescriptor().exports().size() == 1
         compiledDescriptor().exports().find { it.source() == 'sample.api' }.targets() == ['java.logging', 'java.base'].toSet()
         compiledDescriptor().opens().first().targets() == ['java.base'].toSet()
         compiledDescriptor().provides().size() == 1
         run('jar').output.contains('Configuration cache entry reused')
     }
 
-    def 'resource conventions infer service providers and can be disabled independently'() {
+    def 'service files supply providers without declaring service uses'() {
         given:
         library()
         write('src/main/resources/META-INF/services/sample.api.Service', '''
@@ -118,10 +116,39 @@ class ModuleDescriptorDslSpec extends PluginFixture {
             sample.internal.Implementation # default
             sample.internal.Implementation
         ''')
+
+        when:
+        run('jar')
+
+        then:
+        compiledDescriptor().exports()*.source().toSet() == ['sample.api', 'sample.internal'].toSet()
+        compiledDescriptor().provides().first().providers() == ['sample.internal.Implementation']
+        compiledDescriptor().uses().empty
+        run('jar').output.contains('Configuration cache entry reused')
+    }
+
+    def 'explicit providers add to service files for generation and updates'() {
+        given:
+        library()
+        write('src/main/java/sample/api/OtherService.java', 'package sample.api; public interface OtherService {}')
+        write('src/main/java/sample/internal/OtherImplementation.java', '''
+            package sample.internal;
+            public class OtherImplementation implements sample.api.Service, sample.api.OtherService {}
+        ''')
+        write('src/main/resources/META-INF/services/sample.api.Service', '''
+            # Existing classpath providers remain available.
+            sample.internal.Implementation
+            sample.internal.Implementation # duplicate
+        ''')
         append('build.gradle', '''
-            tasks.withType(com.netflix.gradle.javamodule.GenerateModuleInfo).configureEach {
-                inferExports = providers.gradleProperty('explicitOnly').map { false }.orElse(true)
-                inferProvides = providers.gradleProperty('explicitOnly').map { false }.orElse(true)
+            java.modularity.descriptor {
+                uses('sample.api.Service')
+                provides('sample.api.Service') {
+                    providers.add('sample.internal.OtherImplementation')
+                }
+                provides('sample.api.OtherService') {
+                    providers.add('sample.internal.OtherImplementation')
+                }
             }
         ''')
 
@@ -129,18 +156,25 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         run('jar')
 
         then:
-        compiledDescriptor().exports().size() == 2
-        compiledDescriptor().provides().first().providers() == ['sample.internal.Implementation']
+        compiledDescriptor().provides().collectEntries { [(it.service()): it.providers()] } == [
+            'sample.api.Service': ['sample.internal.Implementation', 'sample.internal.OtherImplementation'],
+            'sample.api.OtherService': ['sample.internal.OtherImplementation']
+        ]
+        compiledDescriptor().uses() == ['sample.api.Service'].toSet()
+        run('jar').output.contains('Configuration cache entry reused')
 
         when:
-        run('jar', '-PexplicitOnly')
+        run('updateModuleInfo')
 
         then:
-        compiledDescriptor().exports().empty
-        compiledDescriptor().provides().empty
+        file('src/main/java/module-info.java').text.contains(
+            'provides sample.api.Service with sample.internal.Implementation, sample.internal.OtherImplementation;')
+        file('src/main/java/module-info.java').text.contains(
+            'provides sample.api.OtherService with sample.internal.OtherImplementation;')
+        file('src/main/java/module-info.java').text.contains('uses sample.api.Service;')
     }
 
-    def 'service inference retains resource producer dependencies only when enabled'() {
+    def 'service files retain resource producer dependencies and track changes'() {
         given:
         library()
         write('service-input/META-INF/services/sample.api.Service', 'sample.internal.Implementation')
@@ -150,9 +184,6 @@ class ModuleDescriptorDslSpec extends PluginFixture {
                 into(layout.buildDirectory.dir('service-resources'))
             }
             sourceSets.main.resources.srcDir(services)
-            tasks.named('generateModuleInfo') {
-                inferProvides = providers.gradleProperty('explicitOnly').map { false }.orElse(true)
-            }
         ''')
 
         when:
@@ -164,12 +195,30 @@ class ModuleDescriptorDslSpec extends PluginFixture {
             'provides sample.api.Service with sample.internal.Implementation;')
 
         when:
-        def explicit = run('generateModuleInfo', '-PexplicitOnly')
+        def replay = run('generateModuleInfo')
 
         then:
-        explicit.task(':generateServices') == null
-        explicit.task(':generateJavaAccessMetadata') == null
-        !file('build/generated/sources/module-info/main/module-info.java').text.contains('provides ')
+        replay.output.contains('Configuration cache entry reused')
+        replay.task(':generateServices').outcome == TaskOutcome.UP_TO_DATE
+        replay.task(':generateModuleInfo').outcome == TaskOutcome.UP_TO_DATE
+
+        when:
+        write('src/main/java/sample/internal/OtherImplementation.java', '''
+            package sample.internal;
+            public class OtherImplementation implements sample.api.Service {}
+        ''')
+        write('service-input/META-INF/services/sample.api.Service', '''
+            sample.internal.Implementation
+            sample.internal.OtherImplementation
+        ''')
+        def changed = run('generateModuleInfo')
+
+        then:
+        changed.output.contains('Configuration cache entry reused')
+        changed.task(':generateServices').outcome == TaskOutcome.SUCCESS
+        changed.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
+        file('build/generated/sources/module-info/main/module-info.java').text.contains(
+            'provides sample.api.Service with sample.internal.Implementation, sample.internal.OtherImplementation;')
     }
 
     def 'export conventions compose through provider backed task inputs'() {
@@ -181,7 +230,6 @@ class ModuleDescriptorDslSpec extends PluginFixture {
                 it.readLines().findAll { !it.blank }
             }
             tasks.withType(com.netflix.gradle.javamodule.GenerateModuleInfo).configureEach {
-                inferExports = selected.map { it.empty }
                 exports.putAll(selected.map { packages -> packages.collectEntries { [(it): [] as Set] } })
             }
         ''')
@@ -199,7 +247,20 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         then:
         selected.output.contains('Configuration cache entry reused')
         compiledDescriptor().exports()*.source() == ['sample.api']
-        run('updateModuleInfo').task(':updateModuleInfo').outcome == TaskOutcome.SUCCESS
+
+        when:
+        write('exported-packages.txt', '')
+        def defaults = run('jar')
+
+        then:
+        defaults.output.contains('Configuration cache entry reused')
+        compiledDescriptor().exports()*.source().toSet() == ['sample.api', 'sample.internal'].toSet()
+
+        when:
+        write('exported-packages.txt', 'sample.api\n')
+        run('updateModuleInfo')
+
+        then:
         file('src/main/java/module-info.java').text.contains('exports sample.api;')
         !file('src/main/java/module-info.java').text.contains('exports sample.internal;')
     }
@@ -237,7 +298,7 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         ]
     }
 
-    def 'an empty source update fails without changing the checked in descriptor'() {
+    def 'a source compilation failure prevents updating the checked in descriptor'() {
         given:
         library()
         write('src/main/java/module-info.java', 'module existing.library { exports sample.api; }')
@@ -250,7 +311,9 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         def result = failing('updateModuleInfo')
 
         then:
-        result.output.contains('Module descriptor is required but the project is not ready')
+        result.task(':compileJava').outcome == TaskOutcome.FAILED
+        result.task(':updateModuleInfo') == null
+        result.output.contains('package is empty or does not exist')
         file('src/main/java/module-info.java').text == source
     }
 
@@ -317,7 +380,7 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         def generated = run('generateModuleInfo')
 
         then:
-        generated.task(':compileJava') == null
+        generated.task(':compileJava').outcome == TaskOutcome.UP_TO_DATE
         file('src/main/java/module-info.java').text == source
         file('build/generated/sources/module-info/main/module-info.java').text.contains('requires java.logging;')
 
@@ -347,7 +410,7 @@ class ModuleDescriptorDslSpec extends PluginFixture {
 
         then:
         updated.task(':generateModuleInfo') == null
-        updated.task(':compileJava') == null
+        updated.task(':compileJava').outcome == TaskOutcome.SUCCESS
         replacement.contains('module com.example.library')
         replacement.contains('requires java.logging;')
         file('src/main/java/sample/api/Service.java').text == sibling
@@ -381,18 +444,17 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         def result = failing('updateModuleInfo')
 
         then:
-        result.output.contains('Module descriptor is required but the project is not ready')
+        result.output.contains(diagnostic)
         file('src/main/java/module-info.java').text == source
         file('src/main/java/module-info.java').lastModified() == modified
         file('src/main/java/sample/api/Service.java').text == sibling
 
         where:
-        change << [
-            "java.modularity.descriptor.requires('missing.system.module')",
-            "tasks.named('compileJava') { options.release = 8 }",
-            'java.modularity.inferModulePath = false',
-            "group = 'com.class'"
-        ]
+        change                                                              | diagnostic
+        "java.modularity.descriptor.requires('missing.system.module')"        | 'Module descriptor is required but the project is not ready'
+        "tasks.named('compileJava') { options.release = 8 }"                  | 'modules are not supported in -source 8'
+        'java.modularity.inferModulePath = false'                             | 'Module descriptor is required but the project is not ready'
+        "group = 'com.class'"                                                 | 'Module descriptor is required but the project is not ready'
     }
 
     def 'updating follows custom source roots and can create the initial descriptor'() {
@@ -407,7 +469,7 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         then:
         file('sources/module-info.java').text.contains('exports sample.api;')
         !file('src/main/java/module-info.java').exists()
-        !file('build/classes/java/main/sample/api/Library.class').exists()
+        file('build/classes/java/main/sample/api/Library.class').isFile()
         run('jar').task(':generateModuleInfo') == null
     }
 

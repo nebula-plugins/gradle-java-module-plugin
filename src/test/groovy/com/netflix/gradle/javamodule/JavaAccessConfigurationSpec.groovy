@@ -12,7 +12,63 @@ import org.gradle.testkit.runner.UnexpectedBuildFailure
 import org.jspecify.annotations.NullMarked
 
 @NullMarked
-class JavaAccessApplyToSpec extends PluginFixture {
+class JavaAccessConfigurationSpec extends PluginFixture {
+    def 'access actions are available without imports [#dsl]'() {
+        given:
+        write('settings.gradle', "rootProject.name = 'library'")
+        if (dsl == 'Kotlin') {
+            write('build.gradle.kts', '''
+                plugins {
+                    `java-library`
+                    id("com.netflix.nebula.java-module")
+                }
+                val access = sourceSets.create("permissions").javaAccess
+                tasks.register<JavaExec>("unused") { error("unused task realized") }
+                tasks.withType<JavaExec>().configureEach(access.configureAccess)
+                tasks.withType<JavaExec>().configureEach(access.configureAccess)
+                access.opens("java.base", "java.lang", "ALL-UNNAMED")
+                tasks.register<JavaExec>("probe") {
+                    classpath = sourceSets.main.get().output
+                    mainClass.set("sample.Main")
+                }
+            ''')
+        } else {
+            write('build.gradle', '''
+                plugins {
+                    id 'java-library'
+                    id 'com.netflix.nebula.java-module'
+                }
+                def access = sourceSets.create('permissions').javaAccess
+                tasks.register('unused', JavaExec) { throw new GradleException('unused task realized') }
+                tasks.withType(JavaExec).configureEach(access.configureAccess)
+                tasks.withType(JavaExec).configureEach(access.configureAccess)
+                access.opens('java.base', 'java.lang', 'ALL-UNNAMED')
+                tasks.register('probe', JavaExec) {
+                    classpath = sourceSets.main.output
+                    mainClass = 'sample.Main'
+                }
+            ''')
+        }
+        write('src/main/java/sample/Main.java', '''
+            package sample;
+            public class Main {
+                public static void main(String[] args) throws Exception {
+                    String.class.getDeclaredField("value").setAccessible(true);
+                    System.out.println("access granted");
+                }
+            }
+        ''')
+
+        expect:
+        run('probe').output.contains('access granted')
+        def replay = run('probe')
+        replay.output.contains('Configuration cache entry reused')
+        replay.output.contains('access granted')
+
+        where:
+        dsl << ['Groovy', 'Kotlin']
+    }
+
     def 'runtime collections compose live specifications without realizing unused tasks [#dsl]'() {
         given:
         write('settings.gradle', "rootProject.name = 'library'")
@@ -27,9 +83,9 @@ class JavaAccessApplyToSpec extends PluginFixture {
                 val second = sourceSets.create("permissions").javaAccess
                 first.opens("java.base", "java.lang", "ALL-UNNAMED")
                 tasks.register<JavaExec>("unusedBefore") { error("unused task realized") }
-                first.applyTo(tasks.withType<JavaExec>())
-                first.applyTo(tasks.withType<JavaExec>())
-                second.applyTo(tasks.withType<JavaExec>())
+                tasks.withType<JavaExec>().configureEach(first.configureAccess)
+                tasks.withType<JavaExec>().configureEach(first.configureAccess)
+                tasks.withType<JavaExec>().configureEach(second.configureAccess)
                 tasks.register<JavaExec>("unusedAfter") { error("unused task realized") }
                 tasks.register<JavaExec>("probe") {
                     classpath = sourceSets.main.get().output
@@ -54,9 +110,9 @@ class JavaAccessApplyToSpec extends PluginFixture {
                 def second = sourceSets.create('permissions').javaAccess
                 first.opens('java.base', 'java.lang', 'ALL-UNNAMED')
                 tasks.register('unusedBefore', JavaExec) { throw new GradleException('unused task realized') }
-                first.applyTo(tasks.withType(JavaExec))
-                first.applyTo(tasks.withType(JavaExec))
-                second.applyTo(tasks.withType(JavaExec))
+                tasks.withType(JavaExec).configureEach(first.configureAccess)
+                tasks.withType(JavaExec).configureEach(first.configureAccess)
+                tasks.withType(JavaExec).configureEach(second.configureAccess)
                 tasks.register('unusedAfter', JavaExec) { throw new GradleException('unused task realized') }
                 tasks.register('probe', JavaExec) {
                     classpath = sourceSets.main.output
@@ -108,20 +164,19 @@ class JavaAccessApplyToSpec extends PluginFixture {
         dsl << ['Groovy', 'Kotlin']
     }
 
-    def 'compiler tasks and options receive exports without runtime grants'() {
+    def 'compiler actions supply exports without runtime grants'() {
         given:
         accessProject()
         append('build.gradle', '''
             def access = sourceSets.create('permissions').javaAccess
             tasks.register('unusedCompile', JavaCompile) { throw new GradleException('unused compiler realized') }
-            access.applyTo(tasks.withType(JavaCompile))
+            tasks.withType(JavaCompile).configureEach(access.configureAccess)
             tasks.register('probe', JavaCompile) { compile ->
                 source = files('src/custom/java')
                 classpath = files()
                 destinationDirectory = layout.buildDirectory.dir('custom-classes')
                 options.compilerArgs.add('-Xlint:deprecation')
-                access.applyTo(options)
-                access.applyTo(compile)
+                access.configureAccess.execute(compile)
                 doFirst { task -> println('GRANTS=' + task.options.allCompilerArgs) }
             }
             access.exports('java.base', 'jdk.internal.misc', 'ALL-UNNAMED')
@@ -155,10 +210,10 @@ class JavaAccessApplyToSpec extends PluginFixture {
         accessProject()
         append('build.gradle', '''
             def access = objects.newInstance(com.netflix.gradle.javaaccess.JavaAccessSpec)
-            access.applyTo(tasks.withType(Test))
+            tasks.withType(Test).configureEach(access.configureAccess)
             tasks.register('unusedTest', Test) { throw new GradleException('unused test realized') }
             tasks.named('test', Test) { test ->
-                access.applyTo(test)
+                access.configureAccess.execute(test)
                 onlyIf { task ->
                     println('GRANTS=' + task.jvmArgumentProviders.collectMany { it.asArguments().toList() })
                     false
@@ -192,10 +247,10 @@ class JavaAccessApplyToSpec extends PluginFixture {
                 classpath = files(tasks.named('jar'))
                 outputDir = layout.buildDirectory.dir('custom-scripts').get().asFile
                 defaultJvmOpts = ['-Dexisting=retained', '--add-opens=java.base/java.io=ALL-UNNAMED']
-                first.applyTo(scripts)
+                first.configureAccess.execute(scripts)
             }
-            first.applyTo(tasks.withType(CreateStartScripts))
-            second.applyTo(tasks.withType(CreateStartScripts))
+            tasks.withType(CreateStartScripts).configureEach(first.configureAccess)
+            tasks.withType(CreateStartScripts).configureEach(second.configureAccess)
             first.opens('java.base', 'java.lang', 'ALL-UNNAMED')
             first.nativeAccess('example.first')
             second.opens('java.base', 'java.lang', 'ALL-UNNAMED')
@@ -240,12 +295,12 @@ class JavaAccessApplyToSpec extends PluginFixture {
         !file('build/custom-scripts/custom').text.contains('--enable-native-access=example.first,example.second')
     }
 
-    def 'unsupported task collections fail only when a task is realized'() {
+    def 'unsupported access tasks fail only when a task is realized'() {
         given:
         accessProject()
         append('build.gradle', '''
             def access = objects.newInstance(com.netflix.gradle.javaaccess.JavaAccessSpec)
-            access.applyTo(tasks.withType(Copy))
+            tasks.withType(Copy).configureEach(access.configureAccess)
             tasks.register('unsupported', Copy)
         ''')
 
@@ -271,7 +326,7 @@ class JavaAccessApplyToSpec extends PluginFixture {
                 applicationName = 'custom'
                 mainClass = 'sample.Main'
                 outputDir = layout.buildDirectory.dir('custom-scripts').get().asFile
-                access.applyTo(scripts)
+                access.configureAccess.execute(scripts)
                 defaultJvmOpts = ['-Dreplacement=retained']
             }
         ''')

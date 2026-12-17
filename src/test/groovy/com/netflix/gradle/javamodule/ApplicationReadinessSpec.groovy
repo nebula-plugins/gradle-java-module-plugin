@@ -34,7 +34,7 @@ class ApplicationReadinessSpec extends PluginFixture {
         then:
         output.contains('application-module=null')
         file('build/reports/java-module/main.txt').text.contains('application.applicationDefaultJvmArgs')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
 
         where:
         launch << ['run', 'installed script']
@@ -62,7 +62,7 @@ class ApplicationReadinessSpec extends PluginFixture {
         then:
         ready.output.contains('application-module=com.example.library')
         installedOutput().contains('application-module=com.example.library')
-        file('build/classes/java/main/module-info.class').isFile()
+        file('build/classes/module-info/module-info.class').isFile()
 
         when:
         def blocked = run(':run', ':installDist', '--build-cache', '-Punready')
@@ -70,7 +70,7 @@ class ApplicationReadinessSpec extends PluginFixture {
         then:
         blocked.output.contains('application-module=null')
         installedOutput().contains('application-module=null')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
 
         when:
         def replay = run(':run', ':installDist', '--build-cache', '-Punready')
@@ -86,7 +86,7 @@ class ApplicationReadinessSpec extends PluginFixture {
         then:
         recovered.output.contains('application-module=com.example.library')
         installedOutput().contains('application-module=com.example.library')
-        file('build/classes/java/main/module-info.class').isFile()
+        file('build/classes/module-info/module-info.class').isFile()
 
         when:
         def restored = run('clean', ':run', ':installDist', '--build-cache')
@@ -147,7 +147,7 @@ class ApplicationReadinessSpec extends PluginFixture {
         expect:
         run(':run', ':installDist').output.contains('application-module=other.entry')
         installedOutput().contains('application-module=other.entry')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         run(':run', ':installDist').output.contains('Configuration cache entry reused')
     }
 

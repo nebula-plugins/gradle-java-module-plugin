@@ -7,6 +7,7 @@
  */
 package com.netflix.gradle.javamodule;
 
+import com.netflix.gradle.internal.JavaModuleIdentity;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -37,11 +38,13 @@ import org.gradle.api.problems.internal.ProblemBuilderInternal;
 import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
+import org.gradle.api.tasks.Internal;
 import org.gradle.api.tasks.Nested;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.PathSensitive;
@@ -63,22 +66,26 @@ public abstract class GenerateModuleInfo extends DefaultTask {
     public GenerateModuleInfo() {
         getAccessArguments().convention(Map.of());
         getFailOnUnready().convention(false);
-        getInferExports().convention(true);
-        getInferProvides().convention(true);
         getOpen().convention(false);
         getSystemRequirements().convention(Map.of());
         getExports().convention(Map.of());
         getOpens().convention(Map.of());
         getUses().convention(Set.of());
         getProvides().convention(Map.of());
-        getSourcePackages().convention(Set.of());
+        getPackages().convention(Set.of());
+        getExtendDescriptor().convention(false);
+        getModuleClasspath().from(getClasspath());
+        getRuntimeClasspath().from(getClasspath());
     }
 
     @Input
     public abstract Property<String> getModuleName();
 
     @Input
-    public abstract SetProperty<String> getSourcePackages();
+    public abstract SetProperty<String> getPackages();
+
+    @Classpath
+    public abstract ConfigurableFileCollection getCompiledClasses();
 
     @Nested
     public abstract Property<JavaCompiler> getJavaCompiler();
@@ -95,8 +102,17 @@ public abstract class GenerateModuleInfo extends DefaultTask {
     @Input
     public abstract Property<String> getCompilationTargetCompatibility();
 
-    @Nested
+    @Internal
     public abstract ListProperty<ModuleRequirement> getRequirements();
+
+    // Nested artifact inputs trigger transforms before project JARs are built. The classpath already tracks their files.
+    @Input
+    public Provider<List<Map<String, Object>>> getRequirementMetadata() {
+        return getRequirements().map(requirements -> requirements.stream()
+                .map(requirement -> Map.<String, Object>of("identity", requirement.getIdentity().get(),
+                        "modifiers", requirement.getModifiers().get()))
+                .toList());
+    }
 
     @Input
     public abstract ListProperty<String> getDependencyViolations();
@@ -108,14 +124,20 @@ public abstract class GenerateModuleInfo extends DefaultTask {
     @Classpath
     public abstract ConfigurableFileCollection getClasspath();
 
+    @Classpath
+    public abstract ConfigurableFileCollection getModuleClasspath();
+
+    @Classpath
+    public abstract ConfigurableFileCollection getRuntimeClasspath();
+
+    @Classpath
+    public abstract ConfigurableFileCollection getBaseClasses();
+
+    @Input
+    public abstract Property<Boolean> getExtendDescriptor();
+
     @Input
     public abstract Property<Boolean> getFailOnUnready();
-
-    @Input
-    public abstract Property<Boolean> getInferExports();
-
-    @Input
-    public abstract Property<Boolean> getInferProvides();
 
     @Input
     public abstract Property<Boolean> getOpen();
@@ -181,14 +203,34 @@ public abstract class GenerateModuleInfo extends DefaultTask {
             return;
         }
 
-        Set<String> packages = new TreeSet<>(getSourcePackages().get());
+        String moduleName = getModuleName().get();
+        if (getExtendDescriptor().get()) {
+            Set<String> names = new TreeSet<>();
+            int version = getJavaCompiler().get().getMetadata().getLanguageVersion().asInt();
+            for (var entry : getBaseClasses()) {
+                if (entry.exists()) {
+                    JavaModuleIdentity.explicitName(entry, version).ifPresent(names::add);
+                }
+            }
+            if (names.isEmpty()) {
+                finish(report, "disabled\nNo production module descriptor is available.\n");
+                return;
+            }
+            if (names.size() != 1) {
+                finish(report, "unready\nCannot combine different production modules: " + names + "\n");
+                return;
+            }
+            moduleName = names.iterator().next();
+        }
+
+        Set<String> packages = new TreeSet<>(getPackages().get());
         if (packages.isEmpty()) {
-            finish(report, "unready\nNo Java source packages were found.\n");
+            finish(report, "unready\nNo compiled packages were found.\n");
             return;
         }
         List<String> violations = new ArrayList<>(getDependencyViolations().get());
         if (packages.remove("")) {
-            violations.add("Java sources contain a class in the unnamed package.");
+            violations.add("Compiled classes contain a class in the unnamed package.");
         }
         int compilerVersion = getJavaCompiler().get().getMetadata().getLanguageVersion().asInt();
         int sourceVersion = Integer.parseInt(JavaVersion.toVersion(getCompilationSourceCompatibility().get()).getMajorVersion());
@@ -210,6 +252,7 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         Files.deleteIfExists(probe);
         Files.deleteIfExists(diagnostics);
 
+        String effectiveName = moduleName;
         Map<String, Set<String>> providers = serviceProviders();
         var queue = getWorkerExecutor().processIsolation(spec -> {
             var fork = spec.getForkOptions();
@@ -224,13 +267,19 @@ public abstract class GenerateModuleInfo extends DefaultTask {
             }
         });
         queue.submit(GenerateModuleDescriptor.class, parameters -> {
-            parameters.getModuleName().set(getModuleName());
-            parameters.getSourcePackages().set(packages);
+            parameters.getModuleName().set(effectiveName);
+            parameters.getBaseClasses().from(getBaseClasses());
+            parameters.getExtendDescriptor().set(getExtendDescriptor());
+            parameters.getPackages().set(packages);
+            parameters.getCompiledClasses().from(getCompiledClasses());
+            parameters.getRelease().set(getCompilationOptions().get().getRelease().getOrElse(
+                    Integer.parseInt(JavaVersion.toVersion(getCompilationTargetCompatibility().get()).getMajorVersion())));
             parameters.getClasspath().from(getClasspath());
+            parameters.getModulePath().from(getJavaModuleDetector().inferModulePath(true, getModuleClasspath()));
+            parameters.getRuntimeModulePath().from(getJavaModuleDetector().inferModulePath(true, getRuntimeClasspath()));
             parameters.getRequirements().set(getRequirements());
             parameters.getSystemRequirements().set(getSystemRequirements());
             parameters.getOpen().set(getOpen());
-            parameters.getInferExports().set(getInferExports());
             parameters.getExports().set(getExports());
             parameters.getOpens().set(getOpens());
             parameters.getUses().set(getUses());
@@ -238,7 +287,7 @@ public abstract class GenerateModuleInfo extends DefaultTask {
             parameters.getViolations().set(violations);
             parameters.getCandidate().set(scratchCandidate.toFile());
             parameters.getProbe().set(probe.toFile());
-            parameters.getCompilerArguments().set(compilerArguments(probe));
+            parameters.getCompilerArguments().set(compilerArguments(probe, effectiveName));
             parameters.getWorkingDirectory().set(getProjectLayout().getProjectDirectory());
             parameters.getDiagnostics().set(diagnostics.toFile());
         });
@@ -248,7 +297,7 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         String messages = Files.readString(diagnostics);
         if (messages.isEmpty()) {
             copyDescriptor(scratchCandidate, generated);
-            readiness = "ready\n" + getModuleName().get() + "\n";
+            readiness = "ready\n" + effectiveName + "\n";
         } else {
             readiness = "unready\n" + messages;
         }
@@ -260,19 +309,18 @@ public abstract class GenerateModuleInfo extends DefaultTask {
 
     private Map<String, Set<String>> serviceProviders() throws IOException {
         Map<String, Set<String>> providers = new TreeMap<>();
-        if (getInferProvides().get()) {
-            for (var file : getServiceFiles()) {
-                Set<String> names = providers.computeIfAbsent(file.getName(), ignored -> new TreeSet<>());
-                for (String line : Files.readAllLines(file.toPath())) {
-                    String name = line.split("#", 2)[0].trim();
-                    if (!name.isEmpty()) {
-                        names.add(name);
-                    }
+        for (var file : getServiceFiles()) {
+            Set<String> names = providers.computeIfAbsent(file.getName(), ignored -> new TreeSet<>());
+            for (String line : Files.readAllLines(file.toPath())) {
+                String name = line.split("#", 2)[0].trim();
+                if (!name.isEmpty()) {
+                    names.add(name);
                 }
             }
-            providers.values().removeIf(Set::isEmpty);
         }
-        getProvides().get().forEach((service, names) -> providers.put(service, new TreeSet<>(names)));
+        providers.values().removeIf(Set::isEmpty);
+        getProvides().get().forEach((service, names) ->
+                providers.computeIfAbsent(service, ignored -> new TreeSet<>()).addAll(names));
         return providers;
     }
 
@@ -336,12 +384,12 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         return List.copyOf(violations);
     }
 
-    private List<String> compilerArguments(Path source) {
+    private List<String> compilerArguments(Path source, String moduleName) {
         var options = getCompilationOptions().get();
         var spec = new DefaultJavaCompileSpec();
         spec.setCompileOptions(options);
-        spec.setCompileClasspath(List.copyOf(getJavaModuleDetector().inferClasspath(true, getClasspath()).getFiles()));
-        spec.setModulePath(List.copyOf(getJavaModuleDetector().inferModulePath(true, getClasspath()).getFiles()));
+        spec.setCompileClasspath(List.copyOf(getJavaModuleDetector().inferClasspath(true, getModuleClasspath()).getFiles()));
+        spec.setModulePath(List.copyOf(getJavaModuleDetector().inferModulePath(true, getModuleClasspath()).getFiles()));
         spec.setRelease(options.getRelease().getOrNull());
         spec.setSourceCompatibility(getCompilationSourceCompatibility().get());
         spec.setTargetCompatibility(getCompilationTargetCompatibility().get());
@@ -353,7 +401,10 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         if (!probeOptions.getCompilerArgs().contains("-proc:none")) {
             probeOptions.getCompilerArgs().add("-proc:none");
         }
-        return new JavaCompilerArgumentsBuilder(spec).build();
+        var arguments = new ArrayList<>(new JavaCompilerArgumentsBuilder(spec).build());
+        arguments.addAll(ModuleArguments.compilerArguments(spec.getModulePath(), moduleName,
+                getJavaCompiler().get().getMetadata().getLanguageVersion().asInt()));
+        return arguments;
     }
 
     private static void copyDescriptor(Path source, Path destination) throws IOException {

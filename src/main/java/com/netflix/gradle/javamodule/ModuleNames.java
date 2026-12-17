@@ -7,12 +7,8 @@
  */
 package com.netflix.gradle.javamodule;
 
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.StreamSupport;
-import org.jspecify.annotations.Nullable;
 
 final class ModuleNames {
     private static final Pattern NUMERIC_SUFFIX = Pattern.compile("([A-Za-z])-(\\d)");
@@ -38,25 +34,6 @@ final class ModuleNames {
             }
         }
         return namespace + "." + name;
-    }
-
-    static @Nullable String fromArtifactPath(Path path) {
-        // Transforms cannot obtain component coordinates: https://github.com/gradle/gradle/issues/11831
-        // Follow repository path conventions, as JakartaEeMigrationTransform does for artifact matching.
-        int count = path.getNameCount();
-        if (count >= 7 && path.getName(count - 7).toString().equals("modules-2")
-                && path.getName(count - 6).toString().equals("files-2.1")) {
-            return fromCoordinates(path.getName(count - 5).toString(), path.getName(count - 4).toString());
-        }
-        for (int index = count - 6; index >= 0; index--) {
-            if (path.getName(index).toString().equals(".m2")
-                    && path.getName(index + 1).toString().equals("repository")) {
-                String group = StreamSupport.stream(path.subpath(index + 2, count - 3).spliterator(), false)
-                        .map(Path::toString).collect(Collectors.joining("."));
-                return fromCoordinates(group, path.getName(count - 3).toString());
-            }
-        }
-        return null;
     }
 
     private static String normalize(String name) {

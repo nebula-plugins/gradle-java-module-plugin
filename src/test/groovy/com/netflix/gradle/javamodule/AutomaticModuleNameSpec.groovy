@@ -31,7 +31,7 @@ class AutomaticModuleNameSpec extends PluginFixture {
         automaticName(archive) == expected
         descriptor.automatic
         descriptor.name() == expected
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
 
         when:
         def replay = run(':jar')
@@ -61,7 +61,7 @@ class AutomaticModuleNameSpec extends PluginFixture {
 
         then:
         automaticName() == 'com.example.library'
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
 
         when:
         run(':jar')
@@ -75,7 +75,7 @@ class AutomaticModuleNameSpec extends PluginFixture {
 
         then:
         automaticName() == 'com.example.library'
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'configured manifest names are retained [before plugin: #before, key: #key]'() {

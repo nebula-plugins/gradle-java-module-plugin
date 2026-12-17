@@ -2,12 +2,13 @@
 
 Generates `module-info.java` from Gradle dependencies, packages and service providers to ease migration from the classpath to Java modules.
 
-This plugin is under development and has not been released.
-
 ## Features
 
-- Module descriptors generated from existing Gradle dependency declarations and compiled with project sources
-- Automatic module names for projects and dependencies that do not have a descriptor
+- Module descriptors generated from existing Gradle dependency declarations
+- System module requirements inferred from compiled classes, including generated sources and other JVM languages
+- Automatic module names for projects that do not have a descriptor
+- Named modules can use existing classpath dependencies without repackaging them
+- White-box tests run in the production module, preserving package-private access
 - Module access configured once for compilation, tests and applications
 - Maven publication checks to prevent a released module from losing its descriptor
 
@@ -16,7 +17,7 @@ This plugin is under development and has not been released.
 ```groovy
 plugins {
     id 'java-library'
-    id 'com.netflix.nebula.java-module' version '<version>'
+    id 'com.netflix.nebula.java-module' version '0.1.0'
 }
 ```
 
@@ -26,7 +27,7 @@ plugins {
 ```kotlin
 plugins {
     `java-library`
-    id("com.netflix.nebula.java-module") version "<version>"
+    id("com.netflix.nebula.java-module") version "0.1.0"
 }
 ```
 
@@ -38,11 +39,11 @@ plugins {
 
 Module names combine the project group and name. For example, `com.example:library` becomes `com.example.library`, and `com.netflix.spectator:spectator-ext-jvm` becomes `com.netflix.spectator.ext.jvm`.
 
-With an empty group, the project name is used: `demo-app` becomes `demo.app`.
+Without a group, the project name is used: `demo-app` becomes `demo.app`, and `app` stays `app`. A module name can be a single Java identifier.
 
 ### Module Dependencies
 
-Direct Gradle dependencies become module requirements:
+Direct dependencies with a descriptor or `Automatic-Module-Name` become module requirements:
 
 | Dependency declaration | Generated requirement |
 | --- | --- |
@@ -51,7 +52,11 @@ Direct Gradle dependencies become module requirements:
 | `compileOnly` | `requires static` |
 | `compileOnlyApi` | `requires static transitive` |
 
-Declare JDK module dependencies with `requires`:
+The `java` plugin provides `implementation`, `compileOnly` and `runtimeOnly`; `java-library` adds `api` and `compileOnlyApi`. Named runtime-only dependencies are validated and included in runtime module roots, without adding requirements to the descriptor.
+
+Other dependencies stay on the classpath. The plugin supplies read grants so named modules can use them, without requiring those dependencies to become modules first. Split packages among named dependencies still prevent descriptor generation.
+
+System module requirements are inferred from the project's compiled classes. Use `requires` to add a requirement or configure its modifiers:
 
 ```groovy
 java {
@@ -88,13 +93,9 @@ java {
 
 ### Exported Packages
 
-All source packages are exported by default. To export only specific packages, disable automatic exports and declare the packages to export:
+All compiled packages are exported by default. Declaring exports limits them to the specified packages:
 
 ```groovy
-tasks.withType(com.netflix.gradle.javamodule.GenerateModuleInfo).configureEach {
-    inferExports = false
-}
-
 java {
     modularity {
         descriptor {
@@ -111,10 +112,6 @@ java {
 <summary>Kotlin DSL</summary>
 
 ```kotlin
-tasks.withType<com.netflix.gradle.javamodule.GenerateModuleInfo>().configureEach {
-    inferExports = false
-}
-
 java {
     modularity {
         descriptor {
@@ -166,7 +163,9 @@ Omit `to(...)` to open the package to all modules, or set `open = true` in the d
 
 ### Services
 
-Service providers are included automatically from `META-INF/services`. Declare service uses and additional providers in the descriptor:
+Service providers are included automatically from `META-INF/services`. Use `provides` to add providers alongside those in the service files.
+
+Declare services the project loads with `uses`, including services loaded through reflection or helper libraries:
 
 ```groovy
 java {
@@ -199,25 +198,6 @@ java {
 
 </details>
 
-An explicit provider declaration replaces the service's inferred providers. To use only explicit provider declarations:
-
-```groovy
-tasks.withType(com.netflix.gradle.javamodule.GenerateModuleInfo).configureEach {
-    inferProvides = false
-}
-```
-
-<details>
-<summary>Kotlin DSL</summary>
-
-```kotlin
-tasks.withType<com.netflix.gradle.javamodule.GenerateModuleInfo>().configureEach {
-    inferProvides = false
-}
-```
-
-</details>
-
 ### Checked-in Descriptors
 
 Projects with an existing `module-info.java` compile it as supplied. To create or update a checked-in descriptor from the Gradle configuration:
@@ -226,11 +206,17 @@ Projects with an existing `module-info.java` compile it as supplied. To create o
 ./gradlew updateModuleInfo
 ```
 
-If dependencies prevent module generation, the task fails and leaves the file unchanged.
+The project's sources, including an existing descriptor, must compile before updating. If compilation or module generation fails, the descriptor is left unchanged.
+
+### Tests
+
+Tests run in the same module as the production classes, preserving package-private access. The module is open for reflection during testing, and test-only dependencies stay on the classpath. The published descriptor is unchanged.
+
+This applies to the default test suite and additional JVM test suites that consume the project's outputs. Tests continue on the classpath when the production module is not ready. Checked-in test descriptors are used unchanged.
 
 ## Migrating to Modules
 
-The plugin generates a descriptor when the project's dependencies can be used together on the module path. Split packages, conflicting module names and access options targeting `ALL-UNNAMED` keep the project on the classpath. See `build/reports/java-module/main.txt` for details.
+The plugin generates a descriptor when the project's named dependencies can be used together on both the compile and runtime module paths. Missing required modules, split packages, conflicting module names and access options targeting `ALL-UNNAMED` keep the project on the classpath. See `build/reports/java-module/main.txt` for details.
 
 Java 8 projects use automatic module names and continue compiling for Java 8.
 
@@ -255,11 +241,67 @@ java {
 
 With the application plugin, `mainModule` defaults to the generated module name. `run` and generated start scripts use the classpath until a compiled descriptor is available.
 
+Modular tests, Java execution and start scripts add the modules on their module path with `--add-modules`. This makes runtime dependencies available even when an automatic module cannot declare that it needs them. These additional roots do not change the generated descriptor.
+
 ## Automatic Module Names
 
-The plugin adds `Automatic-Module-Name` to project JARs and dependencies using the group and name convention above. Existing module names are preserved.
+The plugin adds `Automatic-Module-Name` to project JARs using the group and name convention above. Existing module names are preserved.
 
-Dependency transforms update local copies, leaving repository artifacts unchanged. Signatures are removed from signed JARs when adding a module name.
+When a dependency's descriptor requires a filename-derived module name, the plugin adds that name to the corresponding dependency JAR so Gradle puts it on the module path. Other unnamed dependencies stay on the classpath.
+
+Use `automaticModuleNames` to correct dependency JARs for selected versions:
+
+```groovy
+java {
+    modularity {
+        automaticModuleNames {
+            add('example:legacy-library:[1.0,2.0)')
+            strip('example:split-library:[1.0,2.0)')
+        }
+    }
+}
+```
+
+<details>
+<summary>Kotlin DSL</summary>
+
+```kotlin
+java {
+    modularity {
+        automaticModuleNames {
+            add("example:legacy-library:[1.0,2.0)")
+            strip("example:split-library:[1.0,2.0)")
+        }
+    }
+}
+```
+
+</details>
+
+Declarations use Gradle's `group:name:version` notation with an exact version, range or dynamic selector such as `1.+`.
+
+`add` records the JDK's filename-derived automatic module name in the manifest, allowing Gradle to put the dependency on the module path. An existing automatic module name is preserved. `strip` removes the name so the dependency stays on the classpath, taking precedence over inferred names.
+
+JARs containing explicit module descriptors are always unchanged, including multi-release JARs. Changing a manifest removes cryptographic signatures; other manifest sections, classes and resources are preserved, and the original dependency JAR is not modified.
+
+These rules apply to regular dependency variants. Gradle's explicit classifier selections bypass the variant metadata used to select these corrections.
+
+If Gradle starts module-name analysis before a project dependency's JAR has been built, add its producer dependencies to the affected task:
+
+```groovy
+tasks.named('compileJava',
+    java.modularity.automaticModuleNames.configureTask(configurations.compileClasspath))
+```
+
+<details>
+<summary>Kotlin DSL</summary>
+
+```kotlin
+tasks.named("compileJava",
+    java.modularity.automaticModuleNames.configureTask(configurations.compileClasspath.get()))
+```
+
+</details>
 
 ## Maven Publishing
 
@@ -308,14 +350,14 @@ Libraries include their access requirements when published. Applications must gr
 
 ### Additional Tasks
 
-Apply a source set's access configuration to additional tasks with `applyTo`:
+Apply a source set's access configuration with `configureAccess`:
 
 ```groovy
 def access = sourceSets.main.javaAccess
 
-access.applyTo(tasks.withType(JavaExec))
-access.applyTo(tasks.withType(Test))
-access.applyTo(tasks.withType(JavaCompile))
+tasks.withType(JavaExec).configureEach(access.configureAccess)
+tasks.withType(Test).configureEach(access.configureAccess)
+tasks.withType(JavaCompile).configureEach(access.configureAccess)
 ```
 
 <details>
@@ -324,11 +366,30 @@ access.applyTo(tasks.withType(JavaCompile))
 ```kotlin
 val access = sourceSets.main.get().javaAccess
 
-access.applyTo(tasks.withType<JavaExec>())
-access.applyTo(tasks.withType<Test>())
-access.applyTo(tasks.withType<JavaCompile>())
+tasks.withType<JavaExec>().configureEach(access.configureAccess)
+tasks.withType<Test>().configureEach(access.configureAccess)
+tasks.withType<JavaCompile>().configureEach(access.configureAccess)
 ```
 
 </details>
 
-`applyTo` also accepts individual tasks, including `CreateStartScripts`, compiler options and the application extension. Existing arguments are retained. For application or start-script defaults, assign custom defaults before calling `applyTo`.
+`configureAccess` also supports `CreateStartScripts`. Existing arguments are retained; assign custom start-script defaults before applying the access action.
+
+Configure module roots and classpath read grants through `java.modularity`:
+
+```groovy
+tasks.withType(JavaExec).configureEach(java.modularity.configureArguments)
+```
+
+<details>
+<summary>Kotlin DSL</summary>
+
+```kotlin
+tasks.withType<JavaExec>().configureEach(java.modularity.configureArguments)
+```
+
+</details>
+
+`configureArguments` supports `JavaCompile`, `JavaExec`, `Test` and `CreateStartScripts`. The plugin already applies it to those task types; applying it again does not duplicate the arguments.
+
+Generated start scripts include the read grants. When launching a module outside these conventions, supply `--add-reads=<module>=ALL-UNNAMED` for each explicit module that needs classpath access.

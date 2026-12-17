@@ -57,8 +57,8 @@ public final class JavaAccessConvention {
             });
             sourceSet.getResources().srcDir(generate.map(task ->
                     task.getDestinationFile().get().getAsFile().getParentFile().getParentFile()));
-            project.getTasks().named(sourceSet.getCompileJavaTaskName(), JavaCompile.class).configure(task ->
-                    access.applyTo(task));
+            project.getTasks().named(sourceSet.getCompileJavaTaskName(), JavaCompile.class)
+                    .configure(access.getConfigureAccess());
         });
 
         project.getTasks().withType(Test.class).configureEach(task -> {
@@ -108,7 +108,7 @@ public final class JavaAccessConvention {
             var main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME);
             var access = ((ExtensionAware) main).getExtensions().getByType(JavaAccessSpec.class);
             // The legacy application defaults are a replaceable Iterable, not a collection property.
-            project.afterEvaluate(evaluated -> access.applyTo(application));
+            project.afterEvaluate(evaluated -> access.configure(application));
         });
     }
 

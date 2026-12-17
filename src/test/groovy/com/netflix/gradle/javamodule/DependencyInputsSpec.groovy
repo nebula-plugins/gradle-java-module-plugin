@@ -33,6 +33,83 @@ class DependencyInputsSpec extends PluginFixture {
         compiledDescriptor().requires()*.name().contains('fixture.selected.shared')
     }
 
+    def 'declaration roles are preserved for #javaPlugin [module first: #moduleFirst]'() {
+        given:
+        library(javaPlugin)
+        if (moduleFirst) {
+            file('build.gradle').text = file('build.gradle').text.replace("id '${javaPlugin}'", '')
+                .replace("id 'com.netflix.nebula.java-module'", "id 'com.netflix.nebula.java-module'\n    id '${javaPlugin}'")
+        }
+        module('implementation', '1.0', 'fixture.implementation')
+        module('provided', '1.0', 'fixture.provided')
+        module('runtime', '1.0', 'fixture.runtime')
+        module('processor', '1.0', 'not-a-module')
+        append('build.gradle', '''
+            dependencies {
+                implementation 'fixture:implementation:1.0'
+                compileOnly 'fixture:provided:1.0'
+                runtimeOnly 'fixture:runtime:1.0'
+                annotationProcessor 'fixture:processor:1.0'
+            }
+            tasks.register('unused', JavaExec) { throw new GradleException('unused task realized') }
+            configurations.resolvable('unused') { throw new GradleException('unused configuration realized') }
+        ''')
+        if (javaPlugin == 'java-library') {
+            module('api', '1.0', 'fixture.api')
+            module('provided-api', '1.0', 'fixture.provided.api')
+            append('build.gradle', '''
+                dependencies {
+                    api 'fixture:api:1.0'
+                    compileOnlyApi 'fixture:provided-api:1.0'
+                }
+            ''')
+        }
+
+        when:
+        run('jar')
+        def requirements = compiledDescriptor().requires().collectEntries { [(it.name()): it.modifiers()*.name().toSet()] }
+
+        then:
+        requirements['fixture.implementation'] == [] as Set
+        requirements['fixture.provided'] == ['STATIC'] as Set
+        !requirements.containsKey('fixture.runtime')
+        if (javaPlugin == 'java-library') {
+            assert requirements['fixture.api'] == ['TRANSITIVE'] as Set
+            assert requirements['fixture.provided.api'] == ['STATIC', 'TRANSITIVE'] as Set
+        }
+        run('jar').output.contains('Configuration cache entry reused')
+
+        where:
+        javaPlugin     | moduleFirst
+        'java'         | false
+        'java'         | true
+        'java-library' | false
+        'java-library' | true
+    }
+
+    def 'runtime version selection is validated independently for #javaPlugin'() {
+        given:
+        library(javaPlugin)
+        module('shared', '1.0', 'fixture.compiled')
+        module('shared', '2.0', 'fixture.runtime')
+        append('build.gradle', '''
+            dependencies {
+                implementation 'fixture:shared:1.0'
+                runtimeOnly 'fixture:shared:2.0'
+            }
+        ''')
+
+        expect:
+        run('jar').task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
+        candidate().contains('requires fixture.compiled;')
+        !candidate().contains('requires fixture.runtime;')
+        file('build/reports/java-module/main.txt').text.contains('fixture.compiled')
+        !file('build/classes/module-info/module-info.class').exists()
+
+        where:
+        javaPlugin << ['java', 'java-library']
+    }
+
     def 'all four declaration roles are preserved'() {
         given:
         library()
@@ -60,9 +137,9 @@ class DependencyInputsSpec extends PluginFixture {
         !candidate().contains('fixture.runtime')
     }
 
-    def 'API membership follows configuration inheritance rather than bucket names'() {
+    def 'API membership follows configuration inheritance rather than bucket names for #javaPlugin'() {
         given:
-        library()
+        library(javaPlugin)
         module('shared', '1.0', 'fixture.shared')
         append('build.gradle', '''
             configurations {
@@ -76,6 +153,9 @@ class DependencyInputsSpec extends PluginFixture {
         expect:
         run(':jar').task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         candidate().contains('requires transitive fixture.shared;')
+
+        where:
+        javaPlugin << ['java', 'java-library']
     }
 
     def 'transitive artifacts do not become direct requirements'() {
@@ -119,8 +199,10 @@ class DependencyInputsSpec extends PluginFixture {
         library()
         producer()
         append('build.gradle', '''
-            configurations.compileClasspath.resolutionStrategy.dependencySubstitution {
-                substitute module('fixture:legacy') using project(':dependency')
+            configurations.configureEach {
+                resolutionStrategy.dependencySubstitution {
+                    substitute module('fixture:legacy') using project(':dependency')
+                }
             }
             dependencies { api 'fixture:legacy:1.0' }
         ''')
@@ -130,7 +212,7 @@ class DependencyInputsSpec extends PluginFixture {
 
         then:
         result.task(':dependency:compileJava').outcome == TaskOutcome.SUCCESS
-        result.task(':dependency:jar') == null
+        result.task(':dependency:jar').outcome == TaskOutcome.SUCCESS
         candidate().contains('requires transitive fixture.project;')
 
         when:
@@ -141,7 +223,7 @@ class DependencyInputsSpec extends PluginFixture {
         replay.task(':generateModuleInfo').outcome == TaskOutcome.UP_TO_DATE
     }
 
-    def 'exploded modules work when Gradle selects the classes variant'() {
+    def 'descriptor metadata uses JARs without changing the compilation classes variant'() {
         given:
         library()
         producer()
@@ -157,7 +239,7 @@ class DependencyInputsSpec extends PluginFixture {
 
         then:
         result.task(':dependency:compileJava').outcome == TaskOutcome.SUCCESS
-        result.task(':dependency:jar') == null
+        result.task(':dependency:jar').outcome == TaskOutcome.SUCCESS
         candidate().contains('requires transitive fixture.project;')
     }
 
@@ -244,7 +326,7 @@ class DependencyInputsSpec extends PluginFixture {
         then:
         result.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         file('build/reports/java-module/main.txt').text.contains('Cannot discover module for module:fixture:invalid:1.0')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         candidate().contains('exports sample.api;')
     }
 
@@ -261,7 +343,7 @@ class DependencyInputsSpec extends PluginFixture {
         result.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         file('build/reports/java-module/main.txt').text.contains("Dependency has the project's module name")
         !candidate().contains('requires com.example.library;')
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
     }
 
     def 'different capabilities of one project keep their own roles'() {
@@ -287,8 +369,9 @@ class DependencyInputsSpec extends PluginFixture {
         candidate().contains('requires transitive fixture.extra;')
     }
 
-    private void library() {
+    private void library(String javaPlugin = 'java-library') {
         javaProject()
+        file('build.gradle').text = file('build.gradle').text.replace("id 'java-library'", "id '${javaPlugin}'")
         append('build.gradle', "\nrepositories { maven { url = uri('repo') } }\n")
         write('src/main/java/sample/api/Library.java', 'package sample.api; public class Library {}')
     }

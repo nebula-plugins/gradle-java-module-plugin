@@ -64,7 +64,7 @@ class ModuleWorkerToolchainSpec extends PluginFixture {
         descriptor.opens()*.source() == ['sample']
         descriptor.uses() == ['java.lang.Runnable'].toSet()
         descriptor.provides().find { it.service() == 'java.lang.Runnable' }.providers() == ['sample.Library']
-        file('build/classes/java/main/module-info.class').withDataInputStream { input ->
+        file('build/classes/module-info/module-info.class').withDataInputStream { input ->
             input.readInt()
             input.readUnsignedShort()
             input.readUnsignedShort() == release + 44

@@ -34,7 +34,7 @@ class ModulePathConventionSpec extends PluginFixture {
         then:
         disabled.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
         file('build/reports/java-module/main.txt').text == 'disabled\nModule-path inference is disabled.\n'
-        !file('build/classes/java/main/module-info.class').exists()
+        !file('build/classes/module-info/module-info.class').exists()
         !file('build/module-info/main/classes/module-info.class').exists()
         !file('build/generated/sources/module-info/main/module-info.java').exists()
         new JarFile(file('build/libs/library-1.0.jar')).withCloseable { jar ->
