@@ -29,6 +29,9 @@ public abstract class ModuleTestArguments implements CommandLineArgumentProvider
     @Classpath
     public abstract ConfigurableFileCollection getRuntimeClasspath();
 
+    @Classpath
+    public abstract ConfigurableFileCollection getClasspath();
+
     @Internal
     public abstract Property<Integer> getJavaVersion();
 
@@ -67,7 +70,8 @@ public abstract class ModuleTestArguments implements CommandLineArgumentProvider
         }
         // Test-only libraries stay on Gradle's classpath; only the production path and white-box module are rooted.
         var arguments = new ArrayList<>(List.of("--module-path", getModulePath().getAsPath()));
-        arguments.addAll(ModuleArguments.moduleArguments(getModulePath().getFiles(), "", getJavaVersion().get()));
+        arguments.addAll(ModuleArguments.moduleArguments(getModulePath().getFiles(), "", getJavaVersion().get(),
+                !getClasspath().minus(getModulePath()).isEmpty()));
         return arguments;
     }
 }

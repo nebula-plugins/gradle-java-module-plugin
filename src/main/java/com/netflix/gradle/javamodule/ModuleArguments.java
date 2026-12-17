@@ -73,7 +73,8 @@ public abstract class ModuleArguments implements CommandLineArgumentProvider {
             }
             String name = JavaModuleIdentity.sourceName(getModuleSources().getSingleFile()).orElse("");
             return name.isEmpty() ? List.of() : compilerArguments(getJavaModuleDetector()
-                    .inferModulePath(true, getClasspath()).getFiles(), name, getJavaVersion().get());
+                    .inferModulePath(true, getClasspath()).getFiles(), name, getJavaVersion().get(),
+                    !getJavaModuleDetector().inferClasspath(true, getClasspath()).isEmpty());
         }
         if (!getTestClassesDirs().isEmpty() && getTestClassesDirs().getFiles().stream()
                 .noneMatch(root -> new File(root, "module-info.class").isFile())) {
@@ -81,10 +82,11 @@ public abstract class ModuleArguments implements CommandLineArgumentProvider {
         }
         // Use the same split as Gradle, but defer its non-serializable filtered collection until execution.
         return moduleArguments(getJavaModuleDetector().inferModulePath(true, getClasspath()).getFiles(),
-                getMainModule().get(), getJavaVersion().get());
+                getMainModule().get(), getJavaVersion().get(),
+                !getJavaModuleDetector().inferClasspath(true, getClasspath()).isEmpty());
     }
 
-    static List<String> moduleArguments(Collection<File> modulePath, String mainModule, int javaVersion) {
+    static List<String> moduleArguments(Collection<File> modulePath, String mainModule, int javaVersion, boolean hasClasspath) {
         var modules = new TreeSet<String>();
         var explicit = new TreeSet<String>();
         for (var entry : modulePath) {
@@ -97,13 +99,17 @@ public abstract class ModuleArguments implements CommandLineArgumentProvider {
         if (!modules.isEmpty()) {
             arguments.add("--add-modules=" + String.join(",", modules));
         }
-        arguments.addAll(reads(explicit));
+        if (hasClasspath) {
+            arguments.addAll(reads(explicit));
+        }
         return arguments;
     }
 
-    static List<String> compilerArguments(Collection<File> modulePath, String moduleName, int javaVersion) {
-        var arguments = new LinkedHashSet<>(moduleArguments(modulePath, moduleName, javaVersion));
-        arguments.addAll(reads(List.of(moduleName)));
+    static List<String> compilerArguments(Collection<File> modulePath, String moduleName, int javaVersion, boolean hasClasspath) {
+        var arguments = new LinkedHashSet<>(moduleArguments(modulePath, moduleName, javaVersion, hasClasspath));
+        if (hasClasspath) {
+            arguments.addAll(reads(List.of(moduleName)));
+        }
         return List.copyOf(arguments);
     }
 

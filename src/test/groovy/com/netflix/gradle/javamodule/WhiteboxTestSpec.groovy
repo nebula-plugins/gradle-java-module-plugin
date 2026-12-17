@@ -42,6 +42,7 @@ class WhiteboxTestSpec extends PluginFixture {
                     assertEquals("${name}", Library.class.getModule().getName());
                     assertSame(Library.class.getModule(), getClass().getModule());
                     assertFalse(Test.class.getModule().isNamed());
+                    assertTrue(Library.class.getModule().canRead(Test.class.getModule()));
                     assertEquals("main resource", new String(Library.resource().readAllBytes()));
                     assertEquals("test resource", new String(getClass().getResourceAsStream("test.txt").readAllBytes()));
                     assertEquals("test", new String(Library.class.getResourceAsStream("override.txt").readAllBytes()));

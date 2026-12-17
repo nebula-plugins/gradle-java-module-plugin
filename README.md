@@ -54,7 +54,7 @@ Direct dependencies with a descriptor or `Automatic-Module-Name` become module r
 
 The `java` plugin provides `implementation`, `compileOnly` and `runtimeOnly`; `java-library` adds `api` and `compileOnlyApi`. Named runtime-only dependencies are validated and included in runtime module roots, without adding requirements to the descriptor.
 
-Other dependencies stay on the classpath. The plugin supplies read grants so named modules can use them, without requiring those dependencies to become modules first. Split packages among named dependencies still prevent descriptor generation.
+Other dependencies stay on the classpath. When the classpath is nonempty, the plugin supplies read grants so named modules can use them, without requiring those dependencies to become modules first. Split packages among named dependencies still prevent descriptor generation.
 
 System module requirements are inferred from the project's compiled classes. Use `requires` to add a requirement or configure its modifiers:
 

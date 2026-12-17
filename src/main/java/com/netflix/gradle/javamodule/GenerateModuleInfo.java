@@ -403,7 +403,7 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         }
         var arguments = new ArrayList<>(new JavaCompilerArgumentsBuilder(spec).build());
         arguments.addAll(ModuleArguments.compilerArguments(spec.getModulePath(), moduleName,
-                getJavaCompiler().get().getMetadata().getLanguageVersion().asInt()));
+                getJavaCompiler().get().getMetadata().getLanguageVersion().asInt(), !spec.getCompileClasspath().isEmpty()));
         return arguments;
     }
 

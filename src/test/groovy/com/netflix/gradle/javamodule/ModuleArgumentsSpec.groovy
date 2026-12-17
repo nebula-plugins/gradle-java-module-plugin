@@ -7,6 +7,7 @@
  */
 package com.netflix.gradle.javamodule
 
+import java.util.jar.JarOutputStream
 import org.gradle.testkit.runner.TaskOutcome
 import org.gradle.testkit.runner.UnexpectedBuildFailure
 import org.jspecify.annotations.NullMarked
@@ -97,8 +98,11 @@ class ModuleArgumentsSpec extends PluginFixture {
         result.output.count('module resolved') == 2
         result.output.contains('--add-modules=bridge,dependency')
         !compiledDescriptor().requires()*.name().contains('dependency')
+        !result.output.contains('--add-reads=')
         file('build/scripts/application').text.contains('--add-modules=bridge,dependency')
         file('build/scripts/application.bat').text.contains('--add-modules=bridge,dependency')
+        !file('build/scripts/application').text.contains('--add-reads=')
+        !file('build/scripts/application.bat').text.contains('--add-reads=')
 
         when:
         def replay = run('probe', 'run', 'startScripts')
@@ -110,6 +114,60 @@ class ModuleArgumentsSpec extends PluginFixture {
 
         where:
         dsl << ['Groovy', 'Kotlin']
+    }
+
+    def 'read grants follow the compile and runtime classpaths [explicit: #explicit]'() {
+        given:
+        javaProject()
+        module('named', '1.0', 'fixture.named')
+        def legacyJar = module('legacy', '1.0', 'placeholder')
+        new JarOutputStream(new FileOutputStream(legacyJar)).close()
+        append('build.gradle', '''
+            apply plugin: 'application'
+            application.mainClass = 'sample.Main'
+            dependencies { implementation files('repo/fixture/named/1.0/named-1.0.jar') }
+            if (providers.gradleProperty('legacy').isPresent()) {
+                dependencies { implementation files('repo/fixture/legacy/1.0/legacy-1.0.jar') }
+            }
+            tasks.withType(JavaCompile).configureEach {
+                doFirst { task -> println(task.name + '-ARGS=' + task.options.allCompilerArgs) }
+            }
+        ''')
+        write('src/main/java/sample/Main.java', '''
+            package sample;
+            public class Main {
+                public static void main(String[] args) {
+                    System.out.println("classpath-readable=" + Main.class.getModule().canRead(
+                        ClassLoader.getSystemClassLoader().getUnnamedModule()));
+                }
+            }
+        ''')
+        if (explicit) {
+            write('src/main/java/module-info.java', '''
+                module com.example.library { requires fixture.named; exports sample; }
+            ''')
+        }
+        def compilation = explicit ? 'compileJava' : 'compileModuleInfo'
+
+        expect:
+        [false, true, false].each { legacy ->
+            def tasks = ['run', 'startScripts'] + (legacy ? ['-Plegacy'] : [])
+            def result = run(*tasks)
+            assert result.output.contains("classpath-readable=${legacy}")
+            def arguments = result.output.readLines().find { it.startsWith(compilation + '-ARGS=') }
+            assert arguments != null
+            assert arguments.contains('--add-reads=') == legacy
+            ['library', 'library.bat'].each { script ->
+                assert file('build/scripts/' + script).text.contains('--add-reads=') == legacy
+            }
+            def replay = run(*tasks)
+            assert replay.output.contains('Configuration cache entry reused')
+            assert replay.output.contains("classpath-readable=${legacy}")
+            assert replay.task(':startScripts').outcome == TaskOutcome.UP_TO_DATE
+        }
+
+        where:
+        explicit << [false, true]
     }
 
     def 'start scripts retain custom defaults and access when adding roots'() {
@@ -139,6 +197,7 @@ class ModuleArgumentsSpec extends PluginFixture {
         def script = file('build/custom-scripts/custom').text
         script.contains('-Dexisting=retained')
         script.contains('--add-opens=java.base/java.lang=ALL-UNNAMED')
+        !script.contains('--add-reads=')
         script.count('--add-modules=extra') == 1
         run('scripts').output.contains('Configuration cache entry reused')
 

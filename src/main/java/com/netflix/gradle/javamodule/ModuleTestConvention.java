@@ -96,6 +96,7 @@ final class ModuleTestConvention {
                         ? variants.get(sourceSet.getName()).map(task -> List.of(task.getArchiveFile().get()))
                         : providers.provider(List::of)));
                 arguments.getRuntimeClasspath().from(productionRuntime);
+                arguments.getClasspath().from(providers.provider(test::getClasspath));
                 arguments.getJavaVersion().set(test.getJavaLauncher().map(launcher -> launcher.getMetadata().getLanguageVersion().asInt()));
                 test.getJvmArgumentProviders().add(arguments);
                 test.doFirst(executing -> {
