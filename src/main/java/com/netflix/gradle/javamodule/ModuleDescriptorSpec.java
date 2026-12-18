@@ -35,10 +35,12 @@ public abstract class ModuleDescriptorSpec {
         exports = objects.domainObjectContainer(PackageDirective.class, name -> objects.newInstance(PackageDirective.class, name));
         opens = objects.domainObjectContainer(PackageDirective.class, name -> objects.newInstance(PackageDirective.class, name));
         provides = objects.domainObjectContainer(Provides.class, name -> objects.newInstance(Provides.class, name));
-        getOpen().convention(false);
         getUses().convention(Set.of());
     }
 
+    /**
+     * When unset, generation opens the whole module unless package-level opens are declared.
+     */
     public abstract Property<Boolean> getOpen();
 
     public abstract SetProperty<String> getUses();

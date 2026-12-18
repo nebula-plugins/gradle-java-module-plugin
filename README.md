@@ -130,7 +130,9 @@ java {
 
 ### Reflection
 
-Open packages for reflection with `opens`:
+Generated descriptors use `open module` by default, preserving reflective access to all packages when moving off the classpath. Limiting `exports` does not restrict this reflective access.
+
+Declare package-specific `opens` to replace whole-module openness with access to selected packages and recipients:
 
 ```groovy
 java {
@@ -161,7 +163,7 @@ java {
 
 </details>
 
-Omit `to(...)` to open the package to all modules, or set `open = true` in the descriptor block to open every package.
+Omit `to(...)` to open the specified package to all modules. Set `open = false` in the descriptor block to disable whole-module openness without declaring individual `opens`.
 
 ### Services
 
@@ -214,7 +216,7 @@ The project's sources, including an existing descriptor, must compile before upd
 
 Tests run in the same module as the production classes, preserving package-private access. The module is open for reflection during testing, and test-only dependencies stay on the classpath. The published descriptor is unchanged.
 
-This applies to the default test suite and additional JVM test suites that consume the project's outputs. Tests continue on the classpath when the production module is not ready. Checked-in test descriptors are used unchanged.
+This applies to the default test suite and additional JVM test suites that consume the project's outputs. Tests continue on the classpath when the production module is not ready.
 
 ## Migrating to Modules
 
