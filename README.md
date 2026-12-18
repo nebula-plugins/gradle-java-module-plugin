@@ -1,6 +1,8 @@
 # Gradle Java Module Plugin
 
-Generates `module-info.java` from Gradle dependencies, packages and service providers to ease migration from the classpath to Java modules.
+Generates Java module descriptors from the Gradle project model, so dependencies do not need to be declared again in `module-info.java`.
+
+The descriptor is included when the project is module-ready. Until then, the project stays on the classpath with a stable automatic module name.
 
 ## Features
 
@@ -216,7 +218,11 @@ This applies to the default test suite and additional JVM test suites that consu
 
 ## Migrating to Modules
 
-The plugin generates a descriptor when the project's named dependencies can be used together on both the compile and runtime module paths. Missing required modules, split packages, conflicting module names and access options targeting `ALL-UNNAMED` keep the project on the classpath. See `build/reports/java-module/main.txt` for details.
+Sources compile normally first. The plugin then uses the compiled classes to infer the descriptor and checks that the project's named dependencies can be used together on both the compile and runtime module paths.
+
+When the project is ready, the generated descriptor is compiled and included in the project's outputs and JAR. Downstream projects, tests and applications can then use it as a module. If it is not ready, no descriptor is included and the build continues on the classpath. Once the blockers are resolved, a later build includes the descriptor automatically.
+
+Missing required modules, split packages among named dependencies, conflicting module names and access options targeting `ALL-UNNAMED` prevent descriptor generation. See `build/reports/java-module/main.txt` for the reason. A project that has already published a descriptor must remain modular; see [Maven Publishing](#maven-publishing).
 
 Java 8 projects use automatic module names and continue compiling for Java 8.
 
@@ -241,7 +247,16 @@ java {
 
 With the application plugin, `mainModule` defaults to the generated module name. `run` and generated start scripts use the classpath until a compiled descriptor is available.
 
-Modular tests, Java execution and start scripts add the modules on their module path with `--add-modules`. This makes runtime dependencies available even when an automatic module cannot declare that it needs them. These additional roots do not change the generated descriptor.
+### Module Arguments
+
+The plugin configures arguments for each task using that task's classpath and module path:
+
+- `--add-modules` makes modules on the module path available, including runtime dependencies that automatic modules cannot declare.
+- `--add-reads=<module>=ALL-UNNAMED` lets explicit modules use dependencies that remain on the classpath. These grants are omitted when the classpath is empty.
+
+These arguments are supplied to modular Java compilation, tests and Java execution, and included in generated start scripts. They honor the task's `modularity.inferModulePath` setting and do not change the descriptor. Existing compiler and JVM arguments are retained.
+
+Access to encapsulated packages, native code and final-field mutation is configured separately with [Module Access](#module-access).
 
 ## Automatic Module Names
 
@@ -309,7 +324,7 @@ When publishing a module with `maven-publish`, the plugin records its name in th
 
 ## Module Access
 
-Configure access for a source set with `javaAccess`:
+Declare the access a source set needs once with `javaAccess`, rather than repeating compiler, test and application arguments:
 
 ```groovy
 sourceSets {
@@ -344,13 +359,20 @@ sourceSets {
 
 `exports` and `opens` name the source module, package and recipient module. Native access and final-field mutation name the recipient.
 
-The plugin adds the appropriate compiler and JVM arguments to compilation, tests and Java execution. The application plugin also includes the main source set's options in generated start scripts. Use a JDK that supports the requested options.
+| Declaration | Java compilation | Runtime |
+| --- | --- | --- |
+| `exports` | `--add-exports` | `--add-exports` |
+| `opens` | | `--add-opens` |
+| `nativeAccess` | | `--enable-native-access` |
+| `finalFieldMutation` | | `--enable-final-field-mutation` |
 
-Libraries include their access requirements when published. Applications must grant the access required by their dependencies through `javaAccess` or equivalent JVM arguments. Missing access fails modular tests, Java execution or start-script generation, with an error identifying the dependency and required options.
+A source set's Java compilation receives its compiler arguments. Within the project, Java compilation, tests and Java execution consuming that source set's outputs also receive the appropriate arguments. For example, tests combine access declared by `main` and `test`, while a `JavaExec` task consuming `main` receives `main`'s runtime arguments. The main source set's runtime arguments also become application defaults, covering `run` and generated start scripts. Use a JDK that supports the requested options.
+
+Published libraries carry these declarations as access requirements; they do not automatically grant access in consuming applications. Applications must grant that access through their own `javaAccess` declarations or equivalent JVM arguments. For modules on the task's module path, missing access fails modular tests, Java execution or start-script generation, with an error identifying the dependency and required options.
 
 ### Additional Tasks
 
-Apply a source set's access configuration with `configureAccess`:
+Use `configureAccess` to apply a source set's declarations explicitly, including to custom tasks that do not consume its outputs:
 
 ```groovy
 def access = sourceSets.main.javaAccess
@@ -392,4 +414,4 @@ tasks.withType<JavaExec>().configureEach(java.modularity.configureArguments)
 
 `configureArguments` supports `JavaCompile`, `JavaExec`, `Test` and `CreateStartScripts`. The plugin already applies it to those task types; applying it again does not duplicate the arguments.
 
-Generated start scripts include the read grants. When launching a module outside these conventions, supply `--add-reads=<module>=ALL-UNNAMED` for each explicit module that needs classpath access.
+When launching without Gradle or the generated start scripts, supply the equivalent module and access arguments yourself; they are not stored in the module descriptor.
