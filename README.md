@@ -19,7 +19,7 @@ The descriptor is included when the project is module-ready. Until then, the pro
 ```groovy
 plugins {
     id 'java-library'
-    id 'com.netflix.nebula.java-module' version '0.1.0'
+    id 'com.netflix.nebula.java-module' version '0.2.0'
 }
 ```
 
@@ -29,7 +29,7 @@ plugins {
 ```kotlin
 plugins {
     `java-library`
-    id("com.netflix.nebula.java-module") version "0.1.0"
+    id("com.netflix.nebula.java-module") version "0.2.0"
 }
 ```
 
