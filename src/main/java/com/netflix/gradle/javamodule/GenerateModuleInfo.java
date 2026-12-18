@@ -66,7 +66,7 @@ public abstract class GenerateModuleInfo extends DefaultTask {
     public GenerateModuleInfo() {
         getAccessArguments().convention(Map.of());
         getFailOnUnready().convention(false);
-        getOpen().convention(false);
+        getOpen().convention(getOpens().map(Map::isEmpty));
         getSystemRequirements().convention(Map.of());
         getExports().convention(Map.of());
         getOpens().convention(Map.of());

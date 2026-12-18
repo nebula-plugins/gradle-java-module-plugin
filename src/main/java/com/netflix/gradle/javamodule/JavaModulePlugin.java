@@ -152,7 +152,7 @@ public class JavaModulePlugin implements Plugin<Project> {
                 java.getModularity().getInferModulePath()));
         DependencyInputs.wire(project, main, task.getClasspath(), task.getRuntimeClasspath(),
                 task.getRequirements(), task.getDependencyViolations());
-        task.getOpen().convention(descriptor.getOpen());
+        task.getOpen().convention(descriptor.getOpen().orElse(task.getOpens().map(Map::isEmpty)));
         task.getUses().set(descriptor.getUses());
         // Realize descriptor declarations, not tasks, including entries registered through the container API.
         descriptor.getRequires().all(requirement -> task.getSystemRequirements().put(requirement.getName(),

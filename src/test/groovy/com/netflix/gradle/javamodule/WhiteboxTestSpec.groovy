@@ -30,6 +30,8 @@ class WhiteboxTestSpec extends PluginFixture {
         write('src/test/resources/sample/test.txt', 'test resource')
         if (explicit) {
             write('src/main/java/module-info.java', 'module custom.library { exports sample; }')
+        } else {
+            append('build.gradle', '\njava.modularity.descriptor.open = false\n')
         }
         String name = explicit ? 'custom.library' : 'com.example.library'
         write('src/test/java/sample/LibraryTest.java', """
