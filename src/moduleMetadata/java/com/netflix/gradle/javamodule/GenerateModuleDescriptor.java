@@ -296,12 +296,15 @@ public abstract class GenerateModuleDescriptor implements WorkAction<GenerateMod
 
     private Set<String> platformRequirements(List<Path> classpath, List<String> violations) {
         Parameters parameters = getParameters();
+        List<Path> classes = parameters.getCompiledClasses().getFiles().stream()
+                .map(File::toPath).filter(Files::isDirectory).sorted().collect(Collectors.toList());
+        if (classes.isEmpty()) {
+            return Set.of();
+        }
         java.util.spi.ToolProvider jdeps = java.util.spi.ToolProvider.findFirst("jdeps")
                 .orElseThrow(() -> new IllegalStateException("The compilation toolchain does not provide jdeps"));
         List<String> arguments = new ArrayList<>(List.of("--list-deps", "--no-recursive",
                 "--multi-release", parameters.getRelease().get().toString()));
-        List<Path> classes = parameters.getCompiledClasses().getFiles().stream()
-                .map(File::toPath).filter(Files::isDirectory).sorted().collect(Collectors.toList());
         List<Path> lookup = new ArrayList<>(classpath);
         parameters.getBaseClasses().forEach(entry -> lookup.add(entry.toPath()));
         lookup.addAll(classes);

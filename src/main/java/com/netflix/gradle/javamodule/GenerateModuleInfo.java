@@ -224,10 +224,6 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         }
 
         Set<String> packages = new TreeSet<>(getPackages().get());
-        if (packages.isEmpty()) {
-            finish(report, "unready\nNo compiled packages were found.\n");
-            return;
-        }
         List<String> violations = new ArrayList<>(getDependencyViolations().get());
         if (packages.remove("")) {
             violations.add("Compiled classes contain a class in the unnamed package.");

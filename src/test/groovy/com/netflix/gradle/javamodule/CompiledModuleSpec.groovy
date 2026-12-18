@@ -62,6 +62,71 @@ class CompiledModuleSpec extends PluginFixture {
         generatedDescriptor().requires()*.name().contains('java.sql')
     }
 
+    def 'a source-less module exposes API dependencies to downstream modules'() {
+        given:
+        javaProject()
+        append('settings.gradle', "\ninclude 'dependency', 'consumer'\n")
+        append('build.gradle', "\ndependencies { api project(':dependency') }\n")
+        write('dependency/build.gradle', "plugins { id 'java-library' }")
+        write('dependency/src/main/java/module-info.java', '''
+            module fixture.dependency { exports dependency; }
+        ''')
+        write('dependency/src/main/java/dependency/Library.java', '''
+            package dependency;
+            public class Library {
+                public static String value() { return "dependency exposed"; }
+            }
+        ''')
+        write('consumer/build.gradle', '''
+            plugins { id 'application' }
+            dependencies { implementation project(':') }
+            application {
+                mainModule = 'fixture.consumer'
+                mainClass = 'consumer.Main'
+            }
+        ''')
+        write('consumer/src/main/java/module-info.java', '''
+            module fixture.consumer { requires com.example.library; }
+        ''')
+        write('consumer/src/main/java/consumer/Main.java', '''
+            package consumer;
+            public class Main {
+                public static void main(String[] args) {
+                    System.out.println(dependency.Library.value());
+                }
+            }
+        ''')
+
+        when:
+        def result = run(':jar', ':consumer:run')
+        def descriptor = generatedDescriptor()
+
+        then:
+        result.task(':compileJava').outcome == TaskOutcome.NO_SOURCE
+        result.task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
+        result.task(':compileModuleInfo').outcome == TaskOutcome.SUCCESS
+        descriptor.name() == 'com.example.library'
+        descriptor.packages().empty
+        descriptor.exports().empty
+        descriptor.requires().find { it.name() == 'fixture.dependency' }.modifiers()*.name() == ['TRANSITIVE']
+        new JarFile(file('build/libs/library-1.0.jar')).withCloseable { jar ->
+            jar.getInputStream(jar.getEntry('module-info.class')).withCloseable {
+                ModuleDescriptor.read(it) == descriptor
+            }
+        }
+        result.output.contains('dependency exposed')
+
+        when:
+        def replay = run(':jar', ':consumer:run')
+
+        then:
+        replay.output.contains('Configuration cache entry reused')
+        replay.task(':compileJava').outcome == TaskOutcome.NO_SOURCE
+        replay.task(':generateModuleInfo').outcome == TaskOutcome.UP_TO_DATE
+        replay.task(':compileModuleInfo').outcome == TaskOutcome.UP_TO_DATE
+        replay.output.contains('dependency exposed')
+    }
+
     def 'bytecode changes update platform requirements without affecting source compilation'() {
         given:
         javaProject()

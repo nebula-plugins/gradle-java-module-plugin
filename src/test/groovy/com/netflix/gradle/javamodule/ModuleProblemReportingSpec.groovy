@@ -21,9 +21,6 @@ class ModuleProblemReportingSpec extends PluginFixture {
         append('build.gradle', configuration)
         module('first', '1.0', 'fixture.duplicate')
         module('second', '1.0', 'fixture.duplicate')
-        if (reason == 'empty sources') {
-            assert file('src/main/java/sample/Library.java').delete()
-        }
 
         when:
         def result = run('generateModuleInfo')
@@ -59,7 +56,6 @@ class ModuleProblemReportingSpec extends PluginFixture {
         'inventory'     | "dependencies { implementation files('repo/fixture/first/1.0/first-1.0.jar', 'repo/fixture/second/1.0/second-1.0.jar') }"          | 'Duplicate module name'
         'compiler'      | "java.modularity.descriptor.requires('java.logging'); tasks.compileJava.options.compilerArgs.add('--limit-modules=java.base')"   | 'java.logging'
         'target'        | 'tasks.compileJava.options.release = 8'                                                                                          | 'target of Java 9 or newer'
-        'empty sources' | ''                                                                                                                             | 'No compiled packages were found'
     }
 
     def 'lenient graph analysis captures diagnostics without native compiler errors: #mode'() {

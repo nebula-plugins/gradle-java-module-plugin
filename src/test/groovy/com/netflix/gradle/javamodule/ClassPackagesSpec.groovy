@@ -122,7 +122,7 @@ class ClassPackagesSpec extends PluginFixture {
         run('jar').output.contains('Configuration cache entry reused')
     }
 
-    def 'removing every source removes descriptor outputs and adding a package restores them'() {
+    def 'removing and adding sources updates the descriptor packages'() {
         given:
         javaProject()
         write('src/main/java/sample/api/Library.java', 'package sample.api; public class Library {}')
@@ -134,9 +134,10 @@ class ClassPackagesSpec extends PluginFixture {
 
         then:
         empty.output.contains('Configuration cache entry reused')
-        !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/module-info/main/module-info.java').exists()
-        !file('build/classes/module-info/module-info.class').exists()
+        file('build/generated/sources/module-info/main/module-info.java').isFile()
+        file('build/module-info/main/module-info.java').isFile()
+        compiledDescriptor().packages().empty
+        compiledDescriptor().exports().empty
 
         when:
         write('src/main/java/sample/other/Library.java', 'package sample.other; public class Library {}')

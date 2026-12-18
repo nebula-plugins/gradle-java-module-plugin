@@ -213,6 +213,7 @@ class JavaAccessConfigurationSpec extends PluginFixture {
             tasks.withType(Test).configureEach(access.configureAccess)
             tasks.register('unusedTest', Test) { throw new GradleException('unused test realized') }
             tasks.named('test', Test) { test ->
+                modularity.inferModulePath = false
                 access.configureAccess.execute(test)
                 onlyIf { task ->
                     println('GRANTS=' + task.jvmArgumentProviders.collectMany { it.asArguments().toList() })

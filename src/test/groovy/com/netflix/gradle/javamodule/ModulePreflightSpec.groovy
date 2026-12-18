@@ -153,7 +153,7 @@ class ModulePreflightSpec extends PluginFixture {
         !file('build/reports/java-module/main.txt').exists()
     }
 
-    def 'removing all project sources clears previous generation outputs'() {
+    def 'removing all project sources keeps a descriptor without stale packages'() {
         given:
         library()
         run(':jar')
@@ -164,11 +164,11 @@ class ModulePreflightSpec extends PluginFixture {
         run(':jar')
 
         then:
-        !file('build/generated/sources/module-info/main/module-info.java').exists()
-        !file('build/module-info/main/module-info.java').exists()
-        !file('build/module-info/main/classes/module-info.class').exists()
-        !file('build/classes/module-info/module-info.class').exists()
-        report() == 'unready\nNo compiled packages were found.\n'
+        file('build/generated/sources/module-info/main/module-info.java').isFile()
+        file('build/module-info/main/module-info.java').isFile()
+        compiledDescriptor().packages().empty
+        compiledDescriptor().exports().empty
+        report() == 'ready\ncom.example.library\n'
 
         when:
         def empty = run(':jar')
