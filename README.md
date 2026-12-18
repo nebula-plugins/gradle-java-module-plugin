@@ -1,6 +1,8 @@
 # Gradle Java Module Plugin
 
-Generates a module descriptor from Gradle dependencies, packages and service providers when the project is ready to run as a module. Until then, the project stays on the classpath with a stable automatic module name. No checked-in `module-info.java` is required.
+Generates Java module descriptors from the Gradle project model, so dependencies do not need to be declared again in `module-info.java`.
+
+The descriptor is included when the project is module-ready. Until then, the project stays on the classpath with a stable automatic module name.
 
 ## Features
 
