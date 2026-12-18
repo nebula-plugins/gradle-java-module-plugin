@@ -318,13 +318,19 @@ class JavaModulePluginSpec extends PluginFixture {
         file('build/generated/sources/module-info/main/module-info.java').text.contains('module com.example.library')
     }
 
-    def 'an empty project has no descriptor'() {
+    def 'an empty project produces a module with no packages [#javaPlugin]'() {
         given:
         javaProject()
+        write('build.gradle', file('build.gradle').text.replace("id 'java-library'", "id '${javaPlugin}'"))
 
         expect:
         run('jar').task(':compileJava').outcome == TaskOutcome.NO_SOURCE
-        !file('build/generated/sources/module-info/main/module-info.java').exists()
+        compiledDescriptor().name() == 'com.example.library'
+        compiledDescriptor().packages().empty
+        compiledDescriptor().requires()*.name() == ['java.base']
+
+        where:
+        javaPlugin << ['java', 'java-library']
     }
 
     def 'the generation task retains its name input for composition'() {

@@ -149,7 +149,7 @@ class ModulePublicationSpec extends PluginFixture {
         !result.output.contains('absent:dependency')
     }
 
-    def 'removing all sources cannot silently regress a previously published module'() {
+    def 'removing all sources preserves a previously published module'() {
         given:
         publishingProject()
         previous('com.example.library')
@@ -157,11 +157,13 @@ class ModulePublicationSpec extends PluginFixture {
         assert file('src/main/java/example/Library.java').delete()
 
         when:
-        def result = failing('jar')
+        def result = run('generatePomFileForMavenJavaPublication')
 
         then:
-        result.output.contains('Module descriptor is required but the project is not ready')
-        result.task(':jar') == null
+        result.task(':jar').outcome == TaskOutcome.SUCCESS
+        compiledDescriptor().name() == 'com.example.library'
+        compiledDescriptor().packages().empty
+        marker() == 'com.example.library'
     }
 
     def 'missing publications and unmarked metadata allow lenient generation: #history'() {
