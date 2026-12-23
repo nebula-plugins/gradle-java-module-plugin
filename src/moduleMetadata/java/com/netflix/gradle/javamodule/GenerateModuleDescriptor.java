@@ -71,6 +71,7 @@ public abstract class GenerateModuleDescriptor implements WorkAction<GenerateMod
         MapProperty<String, List<String>> getSystemRequirements();
         Property<Boolean> getOpen();
         MapProperty<String, Set<String>> getExports();
+        Property<Boolean> getExportsNone();
         MapProperty<String, Set<String>> getOpens();
         SetProperty<String> getUses();
         MapProperty<String, Set<String>> getProvides();
@@ -137,7 +138,7 @@ public abstract class GenerateModuleDescriptor implements WorkAction<GenerateMod
             }
         });
         Map<String, Set<String>> exports = new TreeMap<>(parameters.getExports().get());
-        if (exports.isEmpty()) {
+        if (exports.isEmpty() && !parameters.getExportsNone().get()) {
             parameters.getPackages().get().forEach(pkg -> exports.put(pkg, Set.of()));
         }
         exports.forEach((pkg, targets) -> {
