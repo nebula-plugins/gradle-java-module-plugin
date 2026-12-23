@@ -154,6 +154,7 @@ public class JavaModulePlugin implements Plugin<Project> {
                 task.getRequirements(), task.getDependencyViolations());
         task.getOpen().convention(descriptor.getOpen().orElse(task.getOpens().map(Map::isEmpty)));
         task.getUses().set(descriptor.getUses());
+        task.getExportsNone().set(descriptor.getExportsNone());
         // Realize descriptor declarations, not tasks, including entries registered through the container API.
         descriptor.getRequires().all(requirement -> task.getSystemRequirements().put(requirement.getName(),
                 requirement.getTransitive().zip(requirement.getStaticPhase(), (transitive, staticPhase) -> {

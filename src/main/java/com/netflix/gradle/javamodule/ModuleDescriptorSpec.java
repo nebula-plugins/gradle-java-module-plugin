@@ -36,6 +36,7 @@ public abstract class ModuleDescriptorSpec {
         opens = objects.domainObjectContainer(PackageDirective.class, name -> objects.newInstance(PackageDirective.class, name));
         provides = objects.domainObjectContainer(Provides.class, name -> objects.newInstance(Provides.class, name));
         getUses().convention(Set.of());
+        getExportsNone().convention(false);
     }
 
     /**
@@ -44,6 +45,12 @@ public abstract class ModuleDescriptorSpec {
     public abstract Property<Boolean> getOpen();
 
     public abstract SetProperty<String> getUses();
+
+    /**
+     * When true, the generated descriptor exports no packages instead of exporting every package.
+     * Cannot be combined with declared exports.
+     */
+    public abstract Property<Boolean> getExportsNone();
 
     public NamedDomainObjectContainer<Requires> getRequires() {
         return requires;
@@ -75,6 +82,10 @@ public abstract class ModuleDescriptorSpec {
 
     public void exports(String packageName, Action<? super PackageDirective> action) {
         action.execute(exports(packageName));
+    }
+
+    public void exportsNone() {
+        getExportsNone().set(true);
     }
 
     public PackageDirective opens(String packageName) {

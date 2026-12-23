@@ -128,6 +128,20 @@ java {
 
 </details>
 
+To export no packages, use `exportsNone()`. It cannot be combined with declared `exports`:
+
+```groovy
+java {
+    modularity {
+        descriptor {
+            exportsNone()
+        }
+    }
+}
+```
+
+The Kotlin DSL is identical. The module stays `open` unless `opens` are declared, so its packages remain reflectively accessible.
+
 ### Reflection
 
 Generated descriptors use `open module` by default, preserving reflective access to all packages when moving off the classpath. Limiting `exports` does not restrict this reflective access.

@@ -23,6 +23,7 @@ import java.util.TreeSet;
 import javax.inject.Inject;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
+import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.JavaVersion;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.ProjectLayout;
@@ -69,6 +70,7 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         getOpen().convention(getOpens().map(Map::isEmpty));
         getSystemRequirements().convention(Map.of());
         getExports().convention(Map.of());
+        getExportsNone().convention(false);
         getOpens().convention(Map.of());
         getUses().convention(Set.of());
         getProvides().convention(Map.of());
@@ -149,6 +151,9 @@ public abstract class GenerateModuleInfo extends DefaultTask {
     public abstract MapProperty<String, Set<String>> getExports();
 
     @Input
+    public abstract Property<Boolean> getExportsNone();
+
+    @Input
     public abstract MapProperty<String, Set<String>> getOpens();
 
     @Input
@@ -201,6 +206,11 @@ public abstract class GenerateModuleInfo extends DefaultTask {
         if (!getModularity().getInferModulePath().get()) {
             finish(report, "disabled\nModule-path inference is disabled.\n");
             return;
+        }
+
+        if (getExportsNone().get() && !getExports().get().isEmpty()) {
+            throw new InvalidUserDataException("exportsNone() cannot be combined with declared exports: "
+                    + new TreeSet<>(getExports().get().keySet()));
         }
 
         String moduleName = getModuleName().get();
@@ -277,6 +287,7 @@ public abstract class GenerateModuleInfo extends DefaultTask {
             parameters.getSystemRequirements().set(getSystemRequirements());
             parameters.getOpen().set(getOpen());
             parameters.getExports().set(getExports());
+            parameters.getExportsNone().set(getExportsNone());
             parameters.getOpens().set(getOpens());
             parameters.getUses().set(getUses());
             parameters.getProvides().set(providers);

@@ -127,6 +127,44 @@ class ModuleDescriptorDslSpec extends PluginFixture {
         run('jar').output.contains('Configuration cache entry reused')
     }
 
+    def 'exportsNone generates a descriptor without exports'() {
+        given:
+        library()
+        append('build.gradle', '''
+            java.modularity.descriptor {
+                exportsNone()
+            }
+        ''')
+
+        when:
+        run('jar')
+
+        then:
+        compiledDescriptor().exports().empty
+        new JarFile(file('build/libs/library-1.0.jar')).withCloseable { jar ->
+            jar.getEntry('module-info.class') != null && jar.entries().toList()*.name.any { it.startsWith('sample/api/') }
+        }
+        run('jar').output.contains('Configuration cache entry reused')
+    }
+
+    def 'exportsNone cannot be combined with declared exports'() {
+        given:
+        library()
+        append('build.gradle', '''
+            java.modularity.descriptor {
+                exportsNone()
+                exports('sample.api')
+            }
+        ''')
+
+        when:
+        run('jar')
+
+        then:
+        def failure = thrown(org.gradle.testkit.runner.UnexpectedBuildFailure)
+        failure.buildResult.output.contains('exportsNone() cannot be combined with declared exports: [sample.api]')
+    }
+
     def 'explicit providers add to service files for generation and updates'() {
         given:
         library()
