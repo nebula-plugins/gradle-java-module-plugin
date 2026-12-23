@@ -26,6 +26,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -38,6 +40,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import javax.tools.Diagnostic;
@@ -163,6 +166,9 @@ public abstract class GenerateModuleDescriptor implements WorkAction<GenerateMod
             violations.addAll(analyze());
         }
         if (violations.isEmpty()) {
+            violations.addAll(analyzeAccess(name, modules.descriptors().values()));
+        }
+        if (violations.isEmpty()) {
             violations.addAll(analyzeRuntime(descriptor));
         }
         report(violations);
@@ -252,6 +258,93 @@ public abstract class GenerateModuleDescriptor implements WorkAction<GenerateMod
             violations.addAll(analyzeRuntime(descriptor));
         }
         report(violations);
+    }
+
+    /**
+     * Sources compile on the classpath, where dependency exports are not enforced. Check the compiled classes against the
+     * exports of named dependencies so code that would fail with IllegalAccessError on the module path keeps the project
+     * on the classpath.
+     */
+    private List<String> analyzeAccess(String moduleName, Collection<ModuleDescriptor> dependencies) throws IOException {
+        Map<String, ModuleDescriptor> owners = new TreeMap<>();
+        for (ModuleDescriptor dependency : dependencies) {
+            // Automatic modules export every package.
+            if (!dependency.isAutomatic()) {
+                dependency.packages().forEach(pkg -> owners.putIfAbsent(pkg, dependency));
+            }
+        }
+        if (owners.isEmpty()) {
+            return List.of();
+        }
+        Set<String> granted = grantedExports(getParameters().getCompilerArguments().get(), moduleName);
+        Map<String, Set<String>> denied = new TreeMap<>();
+        List<Path> roots = getParameters().getCompiledClasses().getFiles().stream()
+                .map(File::toPath).filter(Files::isDirectory).sorted().collect(Collectors.toList());
+        for (Path root : roots) {
+            List<Path> classFiles;
+            try (Stream<Path> walk = Files.walk(root)) {
+                classFiles = walk.filter(path -> path.toString().endsWith(".class"))
+                        .filter(path -> !path.getFileName().toString().equals("module-info.class"))
+                        .sorted().collect(Collectors.toList());
+            }
+            for (Path classFile : classFiles) {
+                Set<String> references;
+                try (InputStream input = Files.newInputStream(classFile)) {
+                    references = ClassReferences.read(input);
+                } catch (IOException unreadable) {
+                    throw new IOException("Cannot read class references from " + classFile, unreadable);
+                }
+                String user = root.relativize(classFile).toString().replace(File.separatorChar, '.')
+                        .replaceFirst("\\.class$", "").replaceFirst("^META-INF\\.versions\\.\\d+\\.", "");
+                for (String reference : references) {
+                    int slash = reference.lastIndexOf('/');
+                    if (slash < 0) {
+                        continue;
+                    }
+                    String pkg = reference.substring(0, slash).replace('/', '.');
+                    ModuleDescriptor owner = owners.get(pkg);
+                    if (owner == null || exportsTo(owner, pkg, moduleName) || granted.contains(owner.name() + "/" + pkg)) {
+                        continue;
+                    }
+                    denied.computeIfAbsent(owner.name() + "/" + pkg, ignored -> new TreeSet<>())
+                            .add(user + " uses " + reference.replace('/', '.'));
+                }
+            }
+        }
+        List<String> violations = new ArrayList<>();
+        denied.forEach((target, uses) -> {
+            String owner = target.substring(0, target.indexOf('/'));
+            String pkg = target.substring(target.indexOf('/') + 1);
+            violations.add("Module '" + owner + "' does not export package '" + pkg + "' to '" + moduleName
+                    + "': " + String.join(", ", uses) + ".");
+        });
+        return violations;
+    }
+
+    private static boolean exportsTo(ModuleDescriptor owner, String pkg, String moduleName) {
+        return owner.exports().stream().anyMatch(export -> export.source().equals(pkg)
+                && (!export.isQualified() || export.targets().contains(moduleName)));
+    }
+
+    // --add-exports source/package=target[,target] grants compile access the descriptor cannot express.
+    private static Set<String> grantedExports(List<String> arguments, String moduleName) {
+        Set<String> granted = new TreeSet<>();
+        for (int index = 0; index < arguments.size(); index++) {
+            String argument = arguments.get(index);
+            String operand;
+            if (argument.startsWith("--add-exports=")) {
+                operand = argument.substring("--add-exports=".length());
+            } else if (argument.equals("--add-exports") && index + 1 < arguments.size()) {
+                operand = arguments.get(++index);
+            } else {
+                continue;
+            }
+            int equals = operand.lastIndexOf('=');
+            if (equals > 0 && Arrays.asList(operand.substring(equals + 1).split(",")).contains(moduleName)) {
+                granted.add(operand.substring(0, equals));
+            }
+        }
+        return granted;
     }
 
     private List<String> analyzeRuntime(ModuleDescriptor descriptor) throws IOException {
