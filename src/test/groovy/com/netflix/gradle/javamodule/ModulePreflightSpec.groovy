@@ -227,6 +227,77 @@ class ModulePreflightSpec extends PluginFixture {
         report().startsWith('ready\n')
     }
 
+    def 'classes using packages a dependency does not export keep the project on the classpath'() {
+        given:
+        library()
+        hiddenPackageProducer('module fixture.dependency { exports fixture.dependency; }')
+        write('src/main/java/sample/api/Creates.java', '''
+            package sample.api;
+            public class Creates { Object create() { return new fixture.dependency.internal.Hidden(); } }
+        ''')
+        write('src/main/java/sample/api/Declares.java', '''
+            package sample.api;
+            public class Declares { public java.util.List<fixture.dependency.internal.Hidden> values; }
+        ''')
+
+        when:
+        def result = run(':jar')
+
+        then:
+        result.task(':compileJava').outcome == TaskOutcome.SUCCESS
+        report().startsWith('unready\n')
+        report().contains("Module 'fixture.dependency' does not export package 'fixture.dependency.internal' to 'com.example.library': "
+                + 'sample.api.Creates uses fixture.dependency.internal.Hidden, sample.api.Declares uses fixture.dependency.internal.Hidden.')
+        !file('build/generated/sources/module-info/main/module-info.java').exists()
+        run(':jar').output.contains('Configuration cache entry reused')
+    }
+
+    def 'qualified exports and string literals do not block readiness'() {
+        given:
+        library()
+        hiddenPackageProducer('''module fixture.dependency {
+            exports fixture.dependency;
+            exports fixture.dependency.internal to com.example.library;
+            exports fixture.dependency.other to com.example.other;
+        }''')
+        write('dependency/src/main/java/fixture/dependency/other/Other.java', 'package fixture.dependency.other; public class Other {}')
+        write('src/main/java/sample/api/Library.java', '''
+            package sample.api;
+            public class Library {
+                public fixture.dependency.internal.Hidden hidden = new fixture.dependency.internal.Hidden();
+                public fixture.dependency.Type type;
+                public String name = "Lfixture/dependency/other/Other;";
+                public String className = "fixture.dependency.other.Other";
+            }
+        ''')
+
+        expect:
+        run(':jar').task(':generateModuleInfo').outcome == TaskOutcome.SUCCESS
+        report().startsWith('ready\n')
+        compiledDescriptor().requires()*.name().contains('fixture.dependency')
+    }
+
+    def 'compiler export grants allow access to packages a dependency does not export'() {
+        given:
+        library()
+        hiddenPackageProducer('module fixture.dependency { exports fixture.dependency; }')
+        append('build.gradle', '''
+            tasks.named('compileJava') {
+                options.compilerArgs.addAll(['--add-exports', 'fixture.dependency/fixture.dependency.internal=com.example.library'])
+            }
+        ''')
+        write('src/main/java/sample/api/Library.java', '''
+            package sample.api;
+            public class Library { Object create() { return new fixture.dependency.internal.Hidden(); } }
+        ''')
+
+        when:
+        run(':generateModuleInfo')
+
+        then:
+        report().startsWith('ready\n')
+    }
+
     def 'runtime project jars are built before generation for #javaPlugin'() {
         given:
         library(javaPlugin)
@@ -611,6 +682,13 @@ class ModulePreflightSpec extends PluginFixture {
         write(name + '/src/main/java/module-info.java', descriptor)
         write(name + '/src/main/java/' + packageName.replace('.', '/') + '/' + className + '.java',
             "package ${packageName}; public class ${className} {}")
+    }
+
+    private void hiddenPackageProducer(String descriptor) {
+        producer('dependency', descriptor)
+        write('dependency/src/main/java/fixture/dependency/internal/Hidden.java',
+            'package fixture.dependency.internal; public class Hidden {}')
+        append('build.gradle', "\ndependencies { api project(':dependency') }\n")
     }
 
     private void addFiles(String... names) {
